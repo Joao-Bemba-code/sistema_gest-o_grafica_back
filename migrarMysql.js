@@ -56,6 +56,12 @@ async function aplicarMigracoesMysql(sequelize) {
   // Responsável comercial interno pelo cliente (ficha COM-CLI-01).
   await adicionar("cliente", "responsavel_comercial", "VARCHAR(150) NULL");
 
+  // Desbloqueio de crédito pela Administração (cliente pode orçar acima do
+  // limite sem pagar as dívidas).
+  await adicionar("cliente", "credito_desbloqueado", "TINYINT(1) NOT NULL DEFAULT 0");
+  await adicionar("cliente", "credito_desbloqueado_por", "VARCHAR(200) NULL");
+  await adicionar("cliente", "credito_desbloqueado_em", "DATETIME NULL");
+
   // Histórico de mudanças de estado das máquinas (JSON: [{estado,data,motivo}])
   await adicionar("maquina", "historico_estados", "JSON NULL");
 

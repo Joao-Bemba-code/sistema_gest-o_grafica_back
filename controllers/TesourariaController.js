@@ -91,6 +91,65 @@ exports.alertasDividas = async (req, res) => {
   }
 };
 
+// A Administração desbloqueia o crédito de um cliente que ultrapassou o limite,
+// permitindo novos orçamentos sem o cliente terminar de pagar as dívidas.
+exports.desbloquearCredito = async (req, res) => {
+  try {
+    if (req.usuario?.perfil !== "admin") {
+      return res.status(403).json({ erro: "Apenas o administrador pode desbloquear o crédito." });
+    }
+    const cliente = await Cliente.findOne({
+      where: { id: req.params.clienteId, organizacao_id: req.organizacao_id },
+    });
+    if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
+    await cliente.update({
+      credito_desbloqueado: true,
+      credito_desbloqueado_por: req.usuario?.nome || null,
+      credito_desbloqueado_em: new Date(),
+    });
+    auditoria.registrar({
+      req,
+      acao: "tesouraria.desbloquear_credito",
+      alvoTipo: "cliente",
+      alvoId: cliente.id,
+      detalhe: { nome: cliente.nome || cliente.empresa || null },
+    });
+    return res.json({ mensagem: "Crédito desbloqueado para o cliente.", credito_desbloqueado: true });
+  } catch (e) {
+    console.error("Erro ao desbloquear crédito:", e);
+    return res.status(500).json({ erro: "Erro ao desbloquear crédito" });
+  }
+};
+
+// Volta a aplicar o bloqueio ao cliente (remove o desbloqueio concedido).
+exports.bloquearCredito = async (req, res) => {
+  try {
+    if (req.usuario?.perfil !== "admin") {
+      return res.status(403).json({ erro: "Apenas o administrador pode bloquear o crédito." });
+    }
+    const cliente = await Cliente.findOne({
+      where: { id: req.params.clienteId, organizacao_id: req.organizacao_id },
+    });
+    if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
+    await cliente.update({
+      credito_desbloqueado: false,
+      credito_desbloqueado_por: null,
+      credito_desbloqueado_em: null,
+    });
+    auditoria.registrar({
+      req,
+      acao: "tesouraria.bloquear_credito",
+      alvoTipo: "cliente",
+      alvoId: cliente.id,
+      detalhe: { nome: cliente.nome || cliente.empresa || null },
+    });
+    return res.json({ mensagem: "Bloqueio de crédito reposto para o cliente.", credito_desbloqueado: false });
+  } catch (e) {
+    console.error("Erro ao bloquear crédito:", e);
+    return res.status(500).json({ erro: "Erro ao bloquear crédito" });
+  }
+};
+
 exports.buscar = async (req, res) => {
   try {
     const movimento = await TesourariaMovimento.findOne({

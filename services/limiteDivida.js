@@ -113,7 +113,7 @@ async function buscarFaturas(organizacaoId, clienteId) {
       "id", "numero", "cliente_id", "tipo", "data_emissao", "data_vencimento",
       "total", "valor", "valor_pago", "estado",
     ],
-    include: [{ model: Cliente, attributes: ["id", "nome", "empresa"], required: false }],
+      include: [{ model: Cliente, attributes: ["id", "nome", "empresa", "credito_desbloqueado"], required: false }],
     order: [["data_emissao", "ASC"]],
   });
 }
@@ -137,6 +137,7 @@ async function obterAlertas(organizacaoId, clienteId) {
         clienteId: fatura.cliente_id || null,
         nome: cliente?.nome || cliente?.empresa || "Cliente não identificado",
         empresa: cliente?.empresa || "",
+        creditoDesbloqueado: !!cliente?.credito_desbloqueado,
         saldoBase: 0,
         juro: 0,
         desconto: 0,
@@ -167,12 +168,17 @@ async function obterAlertas(organizacaoId, clienteId) {
   const clientes = Array.from(porCliente.values())
     .map((c) => {
       const percentualLimite = parametros.limite > 0 ? (c.saldoFinal / parametros.limite) * 100 : 0;
+      const desbloqueado = !!c.creditoDesbloqueado;
       let nivel = "normal";
-      if (parametros.limite > 0 && c.saldoFinal >= parametros.limite) nivel = "bloqueado";
+      // Cliente desbloqueado pela Administração nunca fica "bloqueado", mesmo
+      // que ultrapasse o limite (continua a ver o alerta de atenção/atraso).
+      if (!desbloqueado && parametros.limite > 0 && c.saldoFinal >= parametros.limite) nivel = "bloqueado";
       else if (parametros.limite > 0 && c.saldoFinal >= parametros.limite * 0.8) nivel = "atencao";
       else if (c.diasAtrasoMax > 0) nivel = "vencido";
       return {
         ...c,
+        creditoDesbloqueado: desbloqueado,
+        bloqueado: nivel === "bloqueado",
         percentualLimite: Number(percentualLimite.toFixed(1)),
         nivel,
         alerta: nivel !== "normal",
@@ -240,6 +246,9 @@ async function verificar(organizacaoId, clienteId) {
   const cliente = info.clientes.find((c) => c.clienteId === Number(clienteId));
   const saldo = cliente?.saldoFinal || 0;
   const atingiuLimite = parametros.limite > 0 && saldo >= parametros.limite;
+  const desbloqueado = !!cliente?.creditoDesbloqueado;
+  // O desbloqueio da Administração remove o bloqueio sem exigir o pagamento.
+  const bloqueado = atingiuLimite && !desbloqueado;
   const juro = cliente?.juro || 0;
   const avisoVencido = juro > 0
     ? ` Inclui ${juro.toLocaleString("pt-AO")} Kz de juro por atraso.`
@@ -253,8 +262,9 @@ async function verificar(organizacaoId, clienteId) {
     prazoDias: parametros.prazoDias,
     diasAtraso: cliente?.diasAtrasoMax || 0,
     atingiuLimite,
-    bloqueado: atingiuLimite,
-    mensagem: atingiuLimite
+    bloqueado,
+    desbloqueado,
+    mensagem: bloqueado
       ? `O cliente tem ${saldo.toLocaleString("pt-AO")} Kz em dívida e atingiu o limite de ${parametros.limite.toLocaleString("pt-AO")} Kz.${avisoVencido} Só a Administração pode criar orçamentos neste caso.`
       : "",
   };

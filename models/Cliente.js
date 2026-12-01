@@ -40,6 +40,11 @@ const Cliente = sequelize.define("cliente", {
   pessoa_email: { type: DataTypes.STRING(150) },
   data_cadastro: { type: DataTypes.DATEONLY },
   observacoes: { type: DataTypes.TEXT },
+  // Desbloqueio de crédito concedido pela Administração: o cliente pode voltar
+  // a fazer orçamentos mesmo com dívidas acima do limite, sem as pagar.
+  credito_desbloqueado: { type: DataTypes.BOOLEAN, defaultValue: false },
+  credito_desbloqueado_por: { type: DataTypes.STRING(200) },
+  credito_desbloqueado_em: { type: DataTypes.DATE, allowNull: true },
   ativo: { type: DataTypes.BOOLEAN, defaultValue: true },
   anulado: { type: DataTypes.BOOLEAN, defaultValue: false },
   motivo_anulacao: { type: DataTypes.TEXT },

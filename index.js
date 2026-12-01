@@ -10,7 +10,7 @@ app.use((err, req, res, next) => {
   res.status(500).json({ erro: "Erro interno no servidor" });
 });
 
-const PORTA = process.env.port || 8000;
+const PORTA = process.env.PORT || process.env.port || 8000;
 
 (async () => {
   // Todas as migrações (SQL + alterações das models) num único ficheiro,
