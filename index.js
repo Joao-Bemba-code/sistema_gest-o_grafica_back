@@ -11,6 +11,9 @@ app.use((err, req, res, next) => {
 });
 
 const PORTA = process.env.PORT || process.env.port || 8000;
+// O frontend usa http://localhost:8000/api (IPv4). Sem HOST explícito o Node
+// pode ficar apenas em :: e o browser não consegue chegar à API.
+const HOST = process.env.HOST || "0.0.0.0";
 
 (async () => {
   // Todas as migrações (SQL + alterações das models) num único ficheiro,
@@ -22,8 +25,8 @@ const PORTA = process.env.PORT || process.env.port || 8000;
   await inicializarSincronizacao();
   const { iniciarPollingAGT } = require("./services/agtPolling");
   iniciarPollingAGT();
-  app.listen(PORTA, () => {
-    console.log(`Servidor rodando na porta ${PORTA}`);
+  app.listen(PORTA, HOST, () => {
+    console.log(`Servidor rodando em http://${HOST}:${PORTA}`);
   });
 })().catch((e) => {
   console.error("Erro ao arrancar o servidor:", e);
