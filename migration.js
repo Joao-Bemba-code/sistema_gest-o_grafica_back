@@ -400,6 +400,7 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("marketing_publicacao", "alcance_meta", "INT NULL");
   await adicionar("marketing_publicacao", "alcance", "INT NULL");
   await adicionar("marketing_lead", "publicacao_id", "INT NULL");
+  await adicionar("marketing_lead", "cliente_id", "INT NULL");
 
   // 2FA TOTP das contas do painel de suporte (segredo cifrado na aplicação).
   await adicionar("suporte_usuario", "totp_secret", "TEXT NULL");

@@ -12,6 +12,8 @@ const MarketingLead = sequelize.define("marketing_lead", {
   origem: { type: DataTypes.STRING(100) },
   // Publicação das redes sociais que gerou o lead (opcional).
   publicacao_id: { type: DataTypes.INTEGER, allowNull: true },
+  // Cliente criado na área Comercial quando o lead é convertido (opcional).
+  cliente_id: { type: DataTypes.INTEGER, allowNull: true },
   interesse: { type: DataTypes.STRING(200) },
   estado: { type: DataTypes.ENUM("novo", "contactado", "qualificado", "convertido", "perdido"), defaultValue: "novo" },
   responsavel: { type: DataTypes.STRING(150) },

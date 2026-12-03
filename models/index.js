@@ -93,6 +93,10 @@ MarketingPublicacao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 MarketingPublicacao.hasMany(MarketingLead, { foreignKey: "publicacao_id", as: "leads" });
 MarketingLead.belongsTo(MarketingPublicacao, { foreignKey: "publicacao_id", as: "publicacao" });
 
+// Lead convertido gera um cliente na área Comercial.
+Cliente.hasMany(MarketingLead, { foreignKey: "cliente_id", as: "leads_convertidos" });
+MarketingLead.belongsTo(Cliente, { foreignKey: "cliente_id", as: "cliente" });
+
 Organizacao.hasMany(ClienteDocumento, { foreignKey: "organizacao_id" });
 ClienteDocumento.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 Cliente.hasMany(ClienteDocumento, { foreignKey: "cliente_id", as: "documentos" });

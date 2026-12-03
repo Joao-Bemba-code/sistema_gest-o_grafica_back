@@ -1,4 +1,4 @@
-const { MarketingCampanha, MarketingLead, MarketingCatalogo, MarketingPublicacao } = require("../models");
+const { MarketingCampanha, MarketingLead, MarketingCatalogo, MarketingPublicacao, Cliente } = require("../models");
 const auditoria = require("../services/auditoria");
 
 function normalizar(body) {
@@ -40,6 +40,40 @@ async function normalizarPublicacao(req, dados) {
   }
   const pub = await MarketingPublicacao.findOne({ where: { id, organizacao_id: req.organizacao_id } });
   dados.publicacao_id = pub ? id : null;
+}
+
+// Quando um lead é convertido, cria (ou reutiliza) o cliente correspondente
+// na área Comercial e liga-o ao lead. Best-effort: não bloqueia a
+// actualização do lead se a criação do cliente falhar.
+async function converterLeadEmCliente(req, lead) {
+  try {
+    if (lead.cliente_id) {
+      const existente = await Cliente.findOne({ where: { id: lead.cliente_id, organizacao_id: req.organizacao_id } });
+      if (existente) return existente;
+    }
+    let cliente = await Cliente.findOne({ where: { organizacao_id: req.organizacao_id, nome: lead.nome } });
+    if (!cliente) {
+      cliente = await Cliente.create({
+        organizacao_id: req.organizacao_id,
+        nome: lead.nome,
+        empresa: lead.empresa || null,
+        email: lead.email || null,
+        telefone: lead.telefone || null,
+        fonte_origem: lead.origem || "Marketing",
+        tipo: "cliente",
+        ativo: true,
+      });
+      if (!cliente.codigo) {
+        await cliente.update({ codigo: `KCLI-${String(cliente.id).padStart(4, "0")}` });
+      }
+    }
+    await lead.update({ cliente_id: cliente.id });
+    lead.cliente_id = cliente.id;
+    return cliente;
+  } catch (e) {
+    console.error("Erro ao converter lead em cliente:", e && e.message);
+    return null;
+  }
 }
 
 async function anularGenerico(req, res, Modelo, alvoTipo, nomeCampo) {
@@ -109,6 +143,7 @@ exports.criarLead = async (req, res) => {
       prazo_sla: prazo,
     });
     auditar(req, "marketing.lead.criar", "marketing_lead", lead, `Lead criado: ${lead.nome}`);
+    if (lead.estado === "convertido") await converterLeadEmCliente(req, lead);
     return res.status(201).json(serializar(lead));
   } catch (e) {
     return res.status(500).json({ erro: "Erro ao criar lead" });
@@ -129,6 +164,9 @@ exports.atualizarLead = async (req, res) => {
       dados.data_contacto = new Date();
     }
     await lead.update(dados);
+    if (lead.estado === "convertido" && !lead.cliente_id) {
+      await converterLeadEmCliente(req, lead);
+    }
     auditar(req, "marketing.lead.editar", "marketing_lead", lead, `Lead actualizado: ${lead.nome}`);
     return res.json(serializar(lead));
   } catch (e) {
