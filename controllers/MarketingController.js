@@ -1,0 +1,313 @@
+const { MarketingCampanha, MarketingLead, MarketingCatalogo, MarketingPublicacao } = require("../models");
+const auditoria = require("../services/auditoria");
+
+function normalizar(body) {
+  const dados = { ...body };
+  delete dados.organizacao_id;
+  // Alcance (meta e alcançado) vazio vindo do formulário fica como "sem valor".
+  for (const campo of ["alcance_meta", "alcance"]) {
+    if (!(campo in dados)) continue;
+    const n = Number(dados[campo]);
+    dados[campo] =
+      dados[campo] === "" || dados[campo] === null || isNaN(n) ? null : Math.max(0, Math.round(n));
+  }
+  return dados;
+}
+
+function serializar(obj) {
+  return obj.toJSON ? obj.toJSON() : obj;
+}
+
+function preencher(req, Modelo, extras = {}) {
+  return Modelo.create({ ...normalizar(req.body), organizacao_id: req.organizacao_id, ...extras });
+}
+
+async function encontrar(req, Modelo) {
+  return Modelo.findOne({ where: { id: req.params.id, organizacao_id: req.organizacao_id } });
+}
+
+function auditar(req, acao, alvoTipo, alvo, detalhe) {
+  auditoria.registrar({ req, acao, alvoTipo, alvoId: alvo.id, detalhe });
+}
+
+// publicacao_id vazio é NULL; ids de outra organização ou inexistentes são descartados.
+async function normalizarPublicacao(req, dados) {
+  if (!("publicacao_id" in dados)) return;
+  const id = Number(dados.publicacao_id);
+  if (!id) {
+    dados.publicacao_id = null;
+    return;
+  }
+  const pub = await MarketingPublicacao.findOne({ where: { id, organizacao_id: req.organizacao_id } });
+  dados.publicacao_id = pub ? id : null;
+}
+
+async function anularGenerico(req, res, Modelo, alvoTipo, nomeCampo) {
+  try {
+    const obj = await encontrar(req, Modelo);
+    if (!obj) return res.status(404).json({ erro: "Registo não encontrado" });
+    const motivo = (req.body && req.body.motivo) || "";
+    if (!String(motivo).trim()) return res.status(400).json({ erro: "Motivo da anulação é obrigatório" });
+    await obj.update({
+      anulado: true,
+      motivo_anulacao: motivo,
+      anulado_por: req.usuario && req.usuario.nome,
+      data_anulacao: new Date(),
+    });
+    auditar(req, `${alvoTipo}.anular`, alvoTipo, obj, `${nomeCampo} anulado: ${obj.nome} — ${motivo}`);
+    return res.json(serializar(obj));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao anular registo" });
+  }
+}
+
+/* ── Leads & Triagem ─────────────────────────────────────────────── */
+
+exports.listarLeads = async (req, res) => {
+  try {
+    const { estado, origem, busca } = req.query;
+    const where = { organizacao_id: req.organizacao_id };
+    if (estado) where.estado = estado;
+    if (origem) where.origem = origem;
+    if (busca) {
+      const { Op } = require("sequelize");
+      where[Op.or] = [
+        { nome: { [Op.like]: `%${busca}%` } },
+        { empresa: { [Op.like]: `%${busca}%` } },
+        { email: { [Op.like]: `%${busca}%` } },
+      ];
+    }
+    const leads = await MarketingLead.findAll({ where, order: [["prazo_sla", "ASC"], ["id", "DESC"]] });
+    return res.json(leads.map(serializar));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao listar leads" });
+  }
+};
+
+exports.buscarLead = async (req, res) => {
+  try {
+    const lead = await encontrar(req, MarketingLead);
+    if (!lead) return res.status(404).json({ erro: "Lead não encontrado" });
+    return res.json(serializar(lead));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao buscar lead" });
+  }
+};
+
+exports.criarLead = async (req, res) => {
+  try {
+    const dados = normalizar(req.body);
+    await normalizarPublicacao(req, dados);
+    const dataRegisto = dados.data_registo || new Date().toISOString().slice(0, 10);
+    // SLA de 24h: prazo = data de registo + 1 dia.
+    const prazo = new Date(`${dataRegisto}T00:00:00`);
+    prazo.setDate(prazo.getDate() + 1);
+    const lead = await MarketingLead.create({
+      ...dados,
+      organizacao_id: req.organizacao_id,
+      data_registo: dataRegisto,
+      prazo_sla: prazo,
+    });
+    auditar(req, "marketing.lead.criar", "marketing_lead", lead, `Lead criado: ${lead.nome}`);
+    return res.status(201).json(serializar(lead));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao criar lead" });
+  }
+};
+
+exports.atualizarLead = async (req, res) => {
+  try {
+    const lead = await encontrar(req, MarketingLead);
+    if (!lead) return res.status(404).json({ erro: "Lead não encontrado" });
+    const dados = normalizar(req.body);
+    delete dados.anulado;
+    delete dados.motivo_anulacao;
+    delete dados.prazo_sla;
+    await normalizarPublicacao(req, dados);
+    // Contactar o lead regista a data de contacto (para o SLA).
+    if (dados.data_contacto === undefined && ["contactado", "qualificado", "convertido"].includes(dados.estado)) {
+      dados.data_contacto = new Date();
+    }
+    await lead.update(dados);
+    auditar(req, "marketing.lead.editar", "marketing_lead", lead, `Lead actualizado: ${lead.nome}`);
+    return res.json(serializar(lead));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao actualizar lead" });
+  }
+};
+
+exports.anularLead = (req, res) => anularGenerico(req, res, MarketingLead, "marketing_lead", "Lead");
+
+/* ── Campanhas & Divulgação ──────────────────────────────────────── */
+
+exports.listarCampanhas = async (req, res) => {
+  try {
+    const { tipo, estado, busca } = req.query;
+    const where = { organizacao_id: req.organizacao_id };
+    if (tipo) where.tipo = tipo;
+    if (estado) where.estado = estado;
+    if (busca) {
+      const { Op } = require("sequelize");
+      where[Op.or] = [
+        { nome: { [Op.like]: `%${busca}%` } },
+        { canal: { [Op.like]: `%${busca}%` } },
+      ];
+    }
+    const campanhas = await MarketingCampanha.findAll({ where, order: [["data_inicio", "DESC"], ["id", "DESC"]] });
+    return res.json(campanhas.map(serializar));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao listar campanhas" });
+  }
+};
+
+exports.buscarCampanha = async (req, res) => {
+  try {
+    const c = await encontrar(req, MarketingCampanha);
+    if (!c) return res.status(404).json({ erro: "Campanha não encontrada" });
+    return res.json(serializar(c));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao buscar campanha" });
+  }
+};
+
+exports.criarCampanha = async (req, res) => {
+  try {
+    const campanha = await preencher(req, MarketingCampanha);
+    auditar(req, "marketing.campanha.criar", "marketing_campanha", campanha, `Campanha criada: ${campanha.nome}`);
+    return res.status(201).json(serializar(campanha));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao criar campanha" });
+  }
+};
+
+exports.atualizarCampanha = async (req, res) => {
+  try {
+    const c = await encontrar(req, MarketingCampanha);
+    if (!c) return res.status(404).json({ erro: "Campanha não encontrada" });
+    const dados = normalizar(req.body);
+    delete dados.anulado;
+    delete dados.motivo_anulacao;
+    await c.update(dados);
+    auditar(req, "marketing.campanha.editar", "marketing_campanha", c, `Campanha actualizada: ${c.nome}`);
+    return res.json(serializar(c));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao actualizar campanha" });
+  }
+};
+
+exports.anularCampanha = (req, res) => anularGenerico(req, res, MarketingCampanha, "marketing_campanha", "Campanha");
+
+/* ── Catálogos & Portefólio B2 ───────────────────────────────────── */
+
+exports.listarCatalogos = async (req, res) => {
+  try {
+    const { categoria, estado, busca } = req.query;
+    const where = { organizacao_id: req.organizacao_id };
+    if (categoria) where.categoria = categoria;
+    if (estado) where.estado = estado;
+    if (busca) {
+      const { Op } = require("sequelize");
+      where[Op.or] = [
+        { nome: { [Op.like]: `%${busca}%` } },
+        { categoria: { [Op.like]: `%${busca}%` } },
+      ];
+    }
+    const itens = await MarketingCatalogo.findAll({ where, order: [["nome", "ASC"], ["id", "ASC"]] });
+    return res.json(itens.map(serializar));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao listar catálogo" });
+  }
+};
+
+exports.buscarCatalogo = async (req, res) => {
+  try {
+    const c = await encontrar(req, MarketingCatalogo);
+    if (!c) return res.status(404).json({ erro: "Item não encontrado" });
+    return res.json(serializar(c));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao buscar item" });
+  }
+};
+
+exports.criarCatalogo = async (req, res) => {
+  try {
+    const item = await preencher(req, MarketingCatalogo);
+    auditar(req, "marketing.catalogo.criar", "marketing_catalogo", item, `Item de catálogo criado: ${item.nome}`);
+    return res.status(201).json(serializar(item));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao criar item" });
+  }
+};
+
+exports.atualizarCatalogo = async (req, res) => {
+  try {
+    const c = await encontrar(req, MarketingCatalogo);
+    if (!c) return res.status(404).json({ erro: "Item não encontrado" });
+    const dados = normalizar(req.body);
+    delete dados.anulado;
+    delete dados.motivo_anulacao;
+    await c.update(dados);
+    auditar(req, "marketing.catalogo.editar", "marketing_catalogo", c, `Item de catálogo actualizado: ${c.nome}`);
+    return res.json(serializar(c));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao actualizar item" });
+  }
+};
+
+exports.anularCatalogo = (req, res) => anularGenerico(req, res, MarketingCatalogo, "marketing_catalogo", "Item");
+
+/* ── Redes Sociais ───────────────────────────────────────────────── */
+
+exports.listarPublicacoes = async (req, res) => {
+  try {
+    const { plataforma, estado, busca } = req.query;
+    const where = { organizacao_id: req.organizacao_id };
+    if (plataforma) where.plataforma = plataforma;
+    if (estado) where.estado = estado;
+    if (busca) {
+      const { Op } = require("sequelize");
+      where.conteudo = { [Op.like]: `%${busca}%` };
+    }
+    const pubs = await MarketingPublicacao.findAll({ where, order: [["data_publicacao", "DESC"], ["id", "DESC"]] });
+    return res.json(pubs.map(serializar));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao listar publicações" });
+  }
+};
+
+exports.buscarPublicacao = async (req, res) => {
+  try {
+    const p = await encontrar(req, MarketingPublicacao);
+    if (!p) return res.status(404).json({ erro: "Publicação não encontrada" });
+    return res.json(serializar(p));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao buscar publicação" });
+  }
+};
+
+exports.criarPublicacao = async (req, res) => {
+  try {
+    const pub = await preencher(req, MarketingPublicacao);
+    auditar(req, "marketing.publicacao.criar", "marketing_publicacao", pub, `Publicação agendada: ${pub.plataforma}`);
+    return res.status(201).json(serializar(pub));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao criar publicação" });
+  }
+};
+
+exports.atualizarPublicacao = async (req, res) => {
+  try {
+    const p = await encontrar(req, MarketingPublicacao);
+    if (!p) return res.status(404).json({ erro: "Publicação não encontrada" });
+    const dados = normalizar(req.body);
+    delete dados.anulado;
+    delete dados.motivo_anulacao;
+    await p.update(dados);
+    auditar(req, "marketing.publicacao.editar", "marketing_publicacao", p, `Publicação actualizada: ${p.plataforma}`);
+    return res.json(serializar(p));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao actualizar publicação" });
+  }
+};
+
+exports.anularPublicacao = (req, res) => anularGenerico(req, res, MarketingPublicacao, "marketing_publicacao", "Publicação");

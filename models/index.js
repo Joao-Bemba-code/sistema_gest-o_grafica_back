@@ -53,6 +53,10 @@ const TravaSistemica = require("./TravaSistemica");
 const ReuniaoSemanal = require("./ReuniaoSemanal");
 const AcaoSemanal = require("./AcaoSemanal");
 const VisaoGeralAnexo = require("./VisaoGeralAnexo");
+const MarketingCampanha = require("./MarketingCampanha");
+const MarketingLead = require("./MarketingLead");
+const MarketingCatalogo = require("./MarketingCatalogo");
+const MarketingPublicacao = require("./MarketingPublicacao");
 
 SuporteUsuario.hasMany(SuporteAuditoria, { foreignKey: "suporte_usuario_id" });
 SuporteAuditoria.belongsTo(SuporteUsuario, { foreignKey: "suporte_usuario_id" });
@@ -72,6 +76,22 @@ Auditoria.belongsTo(Usuario, { foreignKey: "usuario_id" });
 
 Organizacao.hasMany(Cliente, { foreignKey: "organizacao_id" });
 Cliente.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+
+Organizacao.hasMany(MarketingCampanha, { foreignKey: "organizacao_id" });
+MarketingCampanha.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+
+Organizacao.hasMany(MarketingLead, { foreignKey: "organizacao_id" });
+MarketingLead.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+
+Organizacao.hasMany(MarketingCatalogo, { foreignKey: "organizacao_id" });
+MarketingCatalogo.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+
+Organizacao.hasMany(MarketingPublicacao, { foreignKey: "organizacao_id" });
+MarketingPublicacao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+
+// Cada publicação pode gerar leads; o lead guarda a publicação de origem.
+MarketingPublicacao.hasMany(MarketingLead, { foreignKey: "publicacao_id", as: "leads" });
+MarketingLead.belongsTo(MarketingPublicacao, { foreignKey: "publicacao_id", as: "publicacao" });
 
 Organizacao.hasMany(ClienteDocumento, { foreignKey: "organizacao_id" });
 ClienteDocumento.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
@@ -368,4 +388,8 @@ module.exports = {
   ReuniaoSemanal,
   AcaoSemanal,
   VisaoGeralAnexo,
+  MarketingCampanha,
+  MarketingLead,
+  MarketingCatalogo,
+  MarketingPublicacao,
 };
