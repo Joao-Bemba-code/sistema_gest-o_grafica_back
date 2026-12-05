@@ -2,12 +2,22 @@ require("dotenv").config();
 
 const { criarApp } = require("./app");
 const { sequelize } = require("./models");
+const logger = require("./config/logger");
 
 const app = criarApp();
 
 app.use((err, req, res, next) => {
-  console.error(err);
+  logger.error("Erro não tratado num pedido", {
+    id: req.logId,
+    metodo: req.method,
+    rota: req.originalUrl,
+    erro: err,
+  });
   res.status(500).json({ erro: "Erro interno no servidor" });
+});
+
+process.on("unhandledRejection", (motivo) => {
+  logger.error("Promise rejeitada sem tratamento", { erro: motivo });
 });
 
 const PORTA = process.env.PORT || process.env.port || 8000;
@@ -26,8 +36,11 @@ const HOST = process.env.HOST || "0.0.0.0";
   const { iniciarPollingAGT } = require("./services/agtPolling");
   iniciarPollingAGT();
   app.listen(PORTA, HOST, () => {
-    console.log(`Servidor rodando em http://${HOST}:${PORTA}`);
+    logger.info(`Servidor rodando em http://${HOST}:${PORTA}`, {
+      ambiente: process.env.NODE_ENV || "development",
+      commit: process.env.RENDER_GIT_COMMIT || undefined,
+    });
   });
 })().catch((e) => {
-  console.error("Erro ao arrancar o servidor:", e);
+  logger.error("Erro ao arrancar o servidor", { erro: e });
 });

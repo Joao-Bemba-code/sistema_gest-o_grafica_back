@@ -14,6 +14,13 @@ const Bem = sequelize.define("bem", {
   tipo: { type: DataTypes.STRING(100) },
   valor_aquisicao: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   data_aquisicao: { type: DataTypes.DATEONLY },
+  // Identificação técnica e documental do bem (ficha PAT-FIC-001).
+  numero_serie: { type: DataTypes.STRING(100) },
+  fornecedor: { type: DataTypes.STRING(200) },
+  referencia_oc: { type: DataTypes.STRING(30) },
+  garantia_ate: { type: DataTypes.DATEONLY },
+  // Colaborador que responde pela guarda do bem (termo PAT-TER-001).
+  responsavel_guarda: { type: DataTypes.STRING(200) },
   estado: {
     type: DataTypes.ENUM("ativo", "manutencao", "abate", "avariado"),
     defaultValue: "ativo",

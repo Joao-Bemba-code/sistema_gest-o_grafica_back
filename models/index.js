@@ -23,6 +23,8 @@ const Fornecedor = require("./Fornecedor");
 const Sequencia = require("./Sequencia");
 const Pedido = require("./Pedido");
 const PedidoItem = require("./PedidoItem");
+const Cotacao = require("./Cotacao");
+const CotacaoAnexo = require("./CotacaoAnexo");
 const RequisicaoMaterial = require("./RequisicaoMaterial");
 const RequisicaoMaterialItem = require("./RequisicaoMaterialItem");
 const OrcamentoServico = require("./OrcamentoServico");
@@ -37,6 +39,7 @@ const Divida = require("./Divida");
 const SerieAGT = require("./SerieAGT");
 const AgtConfiguracao = require("./AgtConfiguracao");
 const Bem = require("./Bem");
+const TermoGuarda = require("./TermoGuarda");
 const SuporteUsuario = require("./SuporteUsuario");
 const SuporteAuditoria = require("./SuporteAuditoria");
 const Auditoria = require("./Auditoria");
@@ -57,6 +60,7 @@ const MarketingCampanha = require("./MarketingCampanha");
 const MarketingLead = require("./MarketingLead");
 const MarketingCatalogo = require("./MarketingCatalogo");
 const MarketingPublicacao = require("./MarketingPublicacao");
+const UnidadeNegocio = require("./UnidadeNegocio");
 
 SuporteUsuario.hasMany(SuporteAuditoria, { foreignKey: "suporte_usuario_id" });
 SuporteAuditoria.belongsTo(SuporteUsuario, { foreignKey: "suporte_usuario_id" });
@@ -88,6 +92,9 @@ MarketingCatalogo.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
 Organizacao.hasMany(MarketingPublicacao, { foreignKey: "organizacao_id" });
 MarketingPublicacao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+
+Organizacao.hasMany(UnidadeNegocio, { foreignKey: "organizacao_id" });
+UnidadeNegocio.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
 // Cada publicação pode gerar leads; o lead guarda a publicação de origem.
 MarketingPublicacao.hasMany(MarketingLead, { foreignKey: "publicacao_id", as: "leads" });
@@ -202,6 +209,11 @@ AgtConfiguracao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 Organizacao.hasMany(Bem, { foreignKey: "organizacao_id" });
 Bem.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
+Organizacao.hasMany(TermoGuarda, { foreignKey: "organizacao_id" });
+TermoGuarda.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+Bem.hasMany(TermoGuarda, { foreignKey: "bem_id", as: "termos_guarda" });
+TermoGuarda.belongsTo(Bem, { foreignKey: "bem_id", as: "bem" });
+
 Organizacao.hasOne(Sistema, { foreignKey: "organizacao_id" });
 Sistema.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
@@ -213,6 +225,11 @@ Sequencia.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
 Organizacao.hasMany(Pedido, { foreignKey: "organizacao_id" });
 Pedido.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+
+Organizacao.hasMany(Cotacao, { foreignKey: "organizacao_id" });
+Cotacao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+Cotacao.hasMany(CotacaoAnexo, { foreignKey: "cotacao_id", as: "anexos" });
+CotacaoAnexo.belongsTo(Cotacao, { foreignKey: "cotacao_id" });
 Pedido.hasMany(PedidoItem, { foreignKey: "pedido_id" });
 PedidoItem.belongsTo(Pedido, { foreignKey: "pedido_id" });
 Material.hasMany(PedidoItem, { foreignKey: "material_id" });
@@ -365,6 +382,8 @@ module.exports = {
   Sequencia,
   Pedido,
   PedidoItem,
+  Cotacao,
+  CotacaoAnexo,
   RequisicaoMaterial,
   RequisicaoMaterialItem,
   Maquina,
@@ -376,6 +395,7 @@ module.exports = {
   SerieAGT,
   AgtConfiguracao,
   Bem,
+  TermoGuarda,
   SuporteUsuario,
   SuporteAuditoria,
   Auditoria,
@@ -396,4 +416,5 @@ module.exports = {
   MarketingLead,
   MarketingCatalogo,
   MarketingPublicacao,
+  UnidadeNegocio,
 };

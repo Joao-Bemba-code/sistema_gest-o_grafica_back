@@ -12,6 +12,12 @@ const Pedido = sequelize.define("pedido", {
   solicitado_por: { type: DataTypes.STRING(200) },
   aprovado_por: { type: DataTypes.STRING(200) },
   data_aprovacao: { type: DataTypes.DATE },
+  // Instância que aprovou a encomenda: "compras" (alçada autónoma) ou
+  // "direcao" (valor acima da alçada ou fracionamento sinalizado).
+  aprovacao_nivel: { type: DataTypes.STRING(20) },
+  // Sinalização da regra anti-fracionamento: a soma mensal ao mesmo
+  // fornecedor ultrapassa a alçada mesmo que esta encomenda isolada não.
+  fracionamento_suspeito: { type: DataTypes.BOOLEAN, defaultValue: false },
   motivo_rejeicao: { type: DataTypes.STRING(400) },
   data_envio: { type: DataTypes.DATE },
   data_pedido: { type: DataTypes.DATE },
@@ -26,6 +32,10 @@ const Pedido = sequelize.define("pedido", {
   metodo_pagamento: { type: DataTypes.STRING(50) },
   conta_bancaria_id: { type: DataTypes.INTEGER },
   usuario_id: { type: DataTypes.INTEGER },
+  // Compra direta (serviços/compra sem entrada em stock): não movimenta stock na receção.
+  compra_direta: { type: DataTypes.BOOLEAN, defaultValue: false },
+  // Cotação de origem (quando a compra foi gerada a partir de uma cotação selecionada).
+  cotacao_id: { type: DataTypes.INTEGER },
   deleted: { type: DataTypes.BOOLEAN, defaultValue: false },
   deletedAt: { type: DataTypes.DATE, allowNull: true },
 }, {

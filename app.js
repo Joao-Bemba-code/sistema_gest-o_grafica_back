@@ -5,6 +5,7 @@ const fs = require("fs");
 const sanitize = require("./protect/sanitize");
 const auth = require("./protect/auth");
 const { limitar } = require("./protect/rateLimit");
+const logger = require("./config/logger");
 
 const UPLOADS = process.env.SIGRAF_UPLOADS || path.join(__dirname, "uploads");
 
@@ -86,6 +87,9 @@ function criarApp(opcoes = {}) {
   );
   app.use(corsDaApi());
   app.use(cabecalhosSeguranca);
+  // Registo de cada pedido (método, rota, estado, duração, IP, utilizador).
+  // Fica cedo para apanhar também recusas de CORS/CSRF e limites de taxa.
+  app.use(logger.middlewarePedidos);
   app.use("/api", (req, res, next) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     next();
@@ -154,9 +158,11 @@ function criarApp(opcoes = {}) {
     app.use("/api/producao", require("./routers/producao"));
     app.use("/api/faturacao", require("./routers/faturacao"));
     app.use("/api/categorias", require("./routers/categorias"));
+    app.use("/api/unidades-negocio", require("./routers/unidades-negocio"));
     app.use("/api/configuracoes", require("./routers/configuracoes"));
     app.use("/api/fornecedores", require("./routers/fornecedores"));
     app.use("/api/pedidos", require("./routers/pedidos"));
+    app.use("/api/cotacoes", require("./routers/cotacoes"));
   app.use("/api/requisicoes-material", require("./routers/requisicoes-material"));
     app.use("/api/servicos", require("./routers/servicos"));
     app.use("/api/servicos-executados", require("./routers/servicos-executados"));
@@ -169,6 +175,7 @@ function criarApp(opcoes = {}) {
     app.use("/api/rateios", require("./routers/rateios"));
     app.use("/api/dividas", require("./routers/dividas"));
     app.use("/api/bens", require("./routers/bens"));
+    app.use("/api/termos-guarda", require("./routers/termos-guarda"));
     app.use("/api/sinc", require("./routers/sincronizacao"));
     app.use("/api/suporte", require("./routers/suporte"));
     // O Render expõe o commit de cada deploy no ambiente: assim o /api/health

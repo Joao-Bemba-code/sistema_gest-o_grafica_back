@@ -51,6 +51,9 @@ async function converterLeadEmCliente(req, lead) {
       const existente = await Cliente.findOne({ where: { id: lead.cliente_id, organizacao_id: req.organizacao_id } });
       if (existente) return existente;
     }
+    // A unidade de negócio do cliente é tomada directamente da unidade
+    // escolhida no lead (interesse passou a ser a unidade de negócio).
+    const unidadeNegocio = lead.interesse ? String(lead.interesse).trim() : null;
     let cliente = await Cliente.findOne({ where: { organizacao_id: req.organizacao_id, nome: lead.nome } });
     if (!cliente) {
       cliente = await Cliente.create({
@@ -61,11 +64,14 @@ async function converterLeadEmCliente(req, lead) {
         telefone: lead.telefone || null,
         fonte_origem: lead.origem || "Marketing",
         tipo: "cliente",
+        unidade_negocio: unidadeNegocio,
         ativo: true,
       });
       if (!cliente.codigo) {
         await cliente.update({ codigo: `KCLI-${String(cliente.id).padStart(4, "0")}` });
       }
+    } else if (!cliente.unidade_negocio && unidadeNegocio) {
+      await cliente.update({ unidade_negocio: unidadeNegocio });
     }
     await lead.update({ cliente_id: cliente.id });
     lead.cliente_id = cliente.id;

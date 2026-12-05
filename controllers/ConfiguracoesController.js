@@ -43,6 +43,7 @@ exports.guardarSistema = async (req, res) => {
     const {
       idioma, formato_data, moeda, fuso_horario, dias_aviso_ferias, limite_ficheiros,
       compras_exige_aprovacao, compras_alcada_valor, compras_alcada_valor_superior,
+      compras_min_cotacoes, compras_cotacoes_acima,
       limite_divida_cliente, prazo_divida_dias, juro_divida_percentual,
       desconto_divida_percentual, desconto_prazo_dias,
     } = req.body;
@@ -50,11 +51,50 @@ exports.guardarSistema = async (req, res) => {
     if (!sistema) {
       sistema = await Sistema.create({ organizacao_id: req.organizacao_id });
     }
+
+    // Alçadas de compras (manual GK-CP-MCP-001/2026): a alçada autónoma tem de
+    // ser positiva e a alçada da Direção não pode ficar abaixo dela.
+    const alcada = compras_alcada_valor !== undefined
+      ? Number(compras_alcada_valor) || 0
+      : Number(sistema.compras_alcada_valor) || 0;
+    const alcadaSuperior = compras_alcada_valor_superior !== undefined
+      ? Number(compras_alcada_valor_superior) || 0
+      : Number(sistema.compras_alcada_valor_superior) || 0;
+    const minCotacoes = compras_min_cotacoes !== undefined
+      ? Math.floor(Number(compras_min_cotacoes)) || 0
+      : Number(sistema.compras_min_cotacoes) || 0;
+    const cotacoesAcima = compras_cotacoes_acima !== undefined
+      ? Number(compras_cotacoes_acima) || 0
+      : Number(sistema.compras_cotacoes_acima) || 0;
+
+    if (!(alcada > 0)) {
+      return res.status(422).json({ erro: "A alçada do Responsável de Compras deve ser maior que zero. Para desactivar o controlo use o interruptor de aprovação." });
+    }
+    if (alcadaSuperior < alcada) {
+      return res.status(422).json({ erro: "A alçada da Direção não pode ser inferior à alçada do Responsável de Compras." });
+    }
+    if (minCotacoes < 1) {
+      return res.status(422).json({ erro: "O número mínimo de cotações deve ser pelo menos 1." });
+    }
+    if (cotacoesAcima < 0) {
+      return res.status(422).json({ erro: "O valor a partir do qual se exigem cotações não pode ser negativo." });
+    }
+
+    const antes = {
+      compras_exige_aprovacao: !!sistema.compras_exige_aprovacao,
+      compras_alcada_valor: Number(sistema.compras_alcada_valor) || 0,
+      compras_alcada_valor_superior: Number(sistema.compras_alcada_valor_superior) || 0,
+      compras_min_cotacoes: Number(sistema.compras_min_cotacoes) || 0,
+      compras_cotacoes_acima: Number(sistema.compras_cotacoes_acima) || 0,
+    };
+
     await sistema.update({
       idioma, formato_data, moeda, fuso_horario, dias_aviso_ferias, limite_ficheiros,
       compras_exige_aprovacao: compras_exige_aprovacao !== undefined ? !!compras_exige_aprovacao : sistema.compras_exige_aprovacao,
-      compras_alcada_valor: compras_alcada_valor !== undefined ? Number(compras_alcada_valor) || 0 : sistema.compras_alcada_valor,
-      compras_alcada_valor_superior: compras_alcada_valor_superior !== undefined ? Number(compras_alcada_valor_superior) || 0 : sistema.compras_alcada_valor_superior,
+      compras_alcada_valor: alcada,
+      compras_alcada_valor_superior: alcadaSuperior,
+      compras_min_cotacoes: minCotacoes,
+      compras_cotacoes_acima: cotacoesAcima,
       limite_divida_cliente: limite_divida_cliente !== undefined
         ? Math.max(0, Number(limite_divida_cliente) || 0)
         : sistema.limite_divida_cliente,
@@ -71,8 +111,26 @@ exports.guardarSistema = async (req, res) => {
         ? Math.max(0, Math.floor(Number(desconto_prazo_dias) || 0))
         : sistema.desconto_prazo_dias,
     });
+
+    const depois = {
+      compras_exige_aprovacao: !!sistema.compras_exige_aprovacao,
+      compras_alcada_valor: Number(sistema.compras_alcada_valor) || 0,
+      compras_alcada_valor_superior: Number(sistema.compras_alcada_valor_superior) || 0,
+      compras_min_cotacoes: Number(sistema.compras_min_cotacoes) || 0,
+      compras_cotacoes_acima: Number(sistema.compras_cotacoes_acima) || 0,
+    };
+    if (JSON.stringify(antes) !== JSON.stringify(depois)) {
+      await auditoria.registrar({
+        req,
+        acao: "configuracao.compras",
+        alvoTipo: "organizacao",
+        alvoId: req.organizacao_id,
+        detalhe: { antes, depois },
+      });
+    }
     return res.json(sistema);
   } catch (e) {
+    console.error("Erro ao guardar parâmetros do sistema:", e);
     return res.status(500).json({ erro: "Erro ao guardar parâmetros do sistema" });
   }
 };

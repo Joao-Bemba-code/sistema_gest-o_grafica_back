@@ -9,13 +9,18 @@ router.use(auth);
 const PEDIDOS_VER = [["estoque", "ver"], ["compras", "ver"]];
 const PEDIDOS_CRIAR = [["estoque", "criar"], ["compras", "criar"]];
 const PEDIDOS_EDITAR = [["estoque", "editar"], ["compras", "editar"]];
+// Ações sensíveis têm permissões próprias: o admin decide quem aprova, quem
+// rejeita e quem cancela, sem ter de dar edição total das encomendas.
+const PEDIDOS_APROVAR = [["compras", "aprovar"], ["estoque", "aprovar"]];
+const PEDIDOS_REJEITAR = [["compras", "rejeitar"], ["estoque", "rejeitar"]];
+const PEDIDOS_CANCELAR = [["compras", "cancelar"], ["estoque", "cancelar"]];
 
 router.get("/", requireQualquerPermissao(PEDIDOS_VER), PedidoController.listar);
 router.post("/", requireQualquerPermissao(PEDIDOS_CRIAR), PedidoController.criar);
 router.get("/:id", requireQualquerPermissao(PEDIDOS_VER), PedidoController.buscarPorId);
-router.post("/:id/cancelar", requireQualquerPermissao(PEDIDOS_EDITAR), PedidoController.cancelar);
-router.post("/:id/aprovar", requireQualquerPermissao([["compras", "aprovar"], ["estoque", "aprovar"]]), PedidoController.aprovar);
-router.post("/:id/rejeitar", requireQualquerPermissao([["compras", "aprovar"], ["estoque", "aprovar"]]), PedidoController.rejeitar);
+router.post("/:id/cancelar", requireQualquerPermissao(PEDIDOS_CANCELAR), PedidoController.cancelar);
+router.post("/:id/aprovar", requireQualquerPermissao(PEDIDOS_APROVAR), PedidoController.aprovar);
+router.post("/:id/rejeitar", requireQualquerPermissao(PEDIDOS_REJEITAR), PedidoController.rejeitar);
 router.post("/:id/enviar", requireQualquerPermissao(PEDIDOS_EDITAR), PedidoController.enviar);
 router.post("/:id/receber", requireQualquerPermissao(PEDIDOS_EDITAR), PedidoController.receber);
 router.post("/:id/pagar", requireQualquerPermissao(PEDIDOS_EDITAR), PedidoController.pagar);
