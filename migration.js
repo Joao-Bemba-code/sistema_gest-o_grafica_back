@@ -446,6 +446,52 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("marketing_lead", "publicacao_id", "INT NULL");
   await adicionar("marketing_lead", "cliente_id", "INT NULL");
 
+  // Fichas de cadastro de Marketing (KAMGEST 1.0): campos das 4 fichas.
+  await adicionar("marketing_lead", "codigo", "VARCHAR(30) NULL");
+  await adicionar("marketing_lead", "canal", "VARCHAR(60) NULL");
+  await adicionar("marketing_lead", "hora_entrada", "VARCHAR(5) NULL");
+  await adicionar("marketing_lead", "data_transferencia", "DATETIME NULL");
+  await adicionar("marketing_lead", "nif", "VARCHAR(20) NULL");
+  await adicionar("marketing_lead", "tipo_cliente", "VARCHAR(60) NULL");
+  await adicionar("marketing_lead", "ponto_focal", "VARCHAR(150) NULL");
+  await adicionar("marketing_lead", "cargo", "VARCHAR(120) NULL");
+  await adicionar("marketing_lead", "departamento", "VARCHAR(120) NULL");
+  await adicionar("marketing_lead", "valor_estimado", "DECIMAL(14,2) NULL");
+  await adicionar("marketing_lead", "consulta_credito", "ENUM('regular','alerta','bloqueado') NULL DEFAULT 'regular'");
+  await adicionar("marketing_lead", "descricao_pedido", "TEXT NULL");
+  await adicionar("marketing_lead", "amostra_solicitada", "TINYINT(1) NOT NULL DEFAULT 0");
+  await adicionar("marketing_lead", "modalidade_pagamento", "VARCHAR(60) NULL");
+  await adicionar("marketing_lead", "resultado_triagem", "ENUM('qualificado','nutricao','descartado') NULL");
+  await adicionar("marketing_lead", "gestor_comercial", "VARCHAR(150) NULL");
+  await adicionar("marketing_lead", "codigo_gerado", "VARCHAR(60) NULL");
+
+  await adicionar("marketing_campanha", "codigo", "VARCHAR(30) NULL");
+  await adicionar("marketing_campanha", "unidade_beneficiaria", "VARCHAR(120) NULL");
+  await adicionar("marketing_campanha", "publico_alvo", "TEXT NULL");
+  await adicionar("marketing_campanha", "meta_alcance", "INT NULL");
+  await adicionar("marketing_campanha", "meta_leads", "INT NULL");
+  await adicionar("marketing_campanha", "meta_amostras", "INT NULL");
+  await adicionar("marketing_campanha", "meta_encomendas", "INT NULL");
+
+  await adicionar("marketing_catalogo", "codigo", "VARCHAR(40) NULL");
+  await adicionar("marketing_catalogo", "versao_editorial", "VARCHAR(40) NULL");
+  await adicionar("marketing_catalogo", "unidade_portfolio", "VARCHAR(120) NULL");
+  await adicionar("marketing_catalogo", "setor", "VARCHAR(80) NULL");
+  await adicionar("marketing_catalogo", "especificacoes", "TEXT NULL");
+  await adicionar("marketing_catalogo", "tiragem_minima", "INT NULL");
+  await adicionar("marketing_catalogo", "prazo_entrega", "VARCHAR(60) NULL");
+  await adicionar("marketing_catalogo", "amostra_previa", "TINYINT(1) NOT NULL DEFAULT 1");
+  await adicionar("marketing_catalogo", "regra_adjudicacao", "TEXT NULL");
+  await adicionar("marketing_catalogo", "checklist", "TEXT NULL");
+
+  await adicionar("marketing_publicacao", "codigo", "VARCHAR(30) NULL");
+  await adicionar("marketing_publicacao", "campanha_id", "INT NULL");
+  await adicionar("marketing_publicacao", "cta", "VARCHAR(200) NULL");
+  await adicionar("marketing_publicacao", "verba_paga", "DECIMAL(12,2) NULL DEFAULT 0");
+  await adicionar("marketing_publicacao", "ordem_pagamento", "VARCHAR(60) NULL");
+  await adicionar("marketing_publicacao", "aprovado_por", "VARCHAR(150) NULL");
+  await adicionar("marketing_publicacao", "checklist", "TEXT NULL");
+
   // 2FA TOTP das contas do painel de suporte (segredo cifrado na aplicaÃ§Ã£o).
   await adicionar("suporte_usuario", "totp_secret", "TEXT NULL");
   await adicionar("suporte_usuario", "totp_confirmado", "TINYINT(1) NOT NULL DEFAULT 0");

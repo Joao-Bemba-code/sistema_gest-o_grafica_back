@@ -5,13 +5,24 @@ function normalizar(body) {
   const dados = { ...body };
   delete dados.organizacao_id;
   // Alcance (meta e alcançado) vazio vindo do formulário fica como "sem valor".
-  for (const campo of ["alcance_meta", "alcance"]) {
+  for (const campo of ["alcance_meta", "alcance", "meta_alcance", "meta_leads", "meta_amostras", "meta_encomendas", "tiragem_minima"]) {
     if (!(campo in dados)) continue;
     const n = Number(dados[campo]);
     dados[campo] =
       dados[campo] === "" || dados[campo] === null || isNaN(n) ? null : Math.max(0, Math.round(n));
   }
+  for (const campo of ["valor_estimado", "orcamento", "preco", "verba_paga"]) {
+    if (!(campo in dados)) continue;
+    const n = Number(dados[campo]);
+    dados[campo] = dados[campo] === "" || dados[campo] === null || isNaN(n) ? null : n;
+  }
   return dados;
+}
+
+// Código sequencial legível por organização (ex.: LEAD-2026-0001).
+async function gerarCodigo(req, Modelo, prefixo, digitos = 4) {
+  const total = await Modelo.count({ where: { organizacao_id: req.organizacao_id } });
+  return `${prefixo}-${new Date().getFullYear()}-${String(total + 1).padStart(digitos, "0")}`;
 }
 
 function serializar(obj) {
@@ -40,6 +51,18 @@ async function normalizarPublicacao(req, dados) {
   }
   const pub = await MarketingPublicacao.findOne({ where: { id, organizacao_id: req.organizacao_id } });
   dados.publicacao_id = pub ? id : null;
+}
+
+// campanha_id vazio é NULL; ids de outra organização são descartados.
+async function normalizarCampanha(req, dados) {
+  if (!("campanha_id" in dados)) return;
+  const id = Number(dados.campanha_id);
+  if (!id) {
+    dados.campanha_id = null;
+    return;
+  }
+  const c = await MarketingCampanha.findOne({ where: { id, organizacao_id: req.organizacao_id } });
+  dados.campanha_id = c ? id : null;
 }
 
 // Quando um lead é convertido, cria (ou reutiliza) o cliente correspondente
@@ -142,6 +165,12 @@ exports.criarLead = async (req, res) => {
     // SLA de 24h: prazo = data de registo + 1 dia.
     const prazo = new Date(`${dataRegisto}T00:00:00`);
     prazo.setDate(prazo.getDate() + 1);
+    // Ficha 01: código de registo e hora de entrada são atribuídos na criação.
+    if (!dados.codigo) dados.codigo = await gerarCodigo(req, MarketingLead, "LEAD");
+    if (!dados.hora_entrada) dados.hora_entrada = new Date().toTimeString().slice(0, 5);
+    if (!dados.data_transferencia && ["contactado", "qualificado", "convertido"].includes(dados.estado)) {
+      dados.data_transferencia = new Date();
+    }
     const lead = await MarketingLead.create({
       ...dados,
       organizacao_id: req.organizacao_id,
@@ -216,7 +245,9 @@ exports.buscarCampanha = async (req, res) => {
 
 exports.criarCampanha = async (req, res) => {
   try {
-    const campanha = await preencher(req, MarketingCampanha);
+    const dados = normalizar(req.body);
+    if (!dados.codigo) dados.codigo = await gerarCodigo(req, MarketingCampanha, "CMP-MKT", 2);
+    const campanha = await MarketingCampanha.create({ ...dados, organizacao_id: req.organizacao_id });
     auditar(req, "marketing.campanha.criar", "marketing_campanha", campanha, `Campanha criada: ${campanha.nome}`);
     return res.status(201).json(serializar(campanha));
   } catch (e) {
@@ -275,7 +306,9 @@ exports.buscarCatalogo = async (req, res) => {
 
 exports.criarCatalogo = async (req, res) => {
   try {
-    const item = await preencher(req, MarketingCatalogo);
+    const dados = normalizar(req.body);
+    if (!dados.codigo) dados.codigo = await gerarCodigo(req, MarketingCatalogo, "CAT");
+    const item = await MarketingCatalogo.create({ ...dados, organizacao_id: req.organizacao_id });
     auditar(req, "marketing.catalogo.criar", "marketing_catalogo", item, `Item de catálogo criado: ${item.nome}`);
     return res.status(201).json(serializar(item));
   } catch (e) {
@@ -331,7 +364,10 @@ exports.buscarPublicacao = async (req, res) => {
 
 exports.criarPublicacao = async (req, res) => {
   try {
-    const pub = await preencher(req, MarketingPublicacao);
+    const dados = normalizar(req.body);
+    await normalizarCampanha(req, dados);
+    if (!dados.codigo) dados.codigo = await gerarCodigo(req, MarketingPublicacao, "SOC");
+    const pub = await MarketingPublicacao.create({ ...dados, organizacao_id: req.organizacao_id });
     auditar(req, "marketing.publicacao.criar", "marketing_publicacao", pub, `Publicação agendada: ${pub.plataforma}`);
     return res.status(201).json(serializar(pub));
   } catch (e) {
