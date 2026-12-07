@@ -77,6 +77,9 @@ function serializarCliente(cli) {
     telefone: cli.telefone || "",
     email: cli.email || "",
     endereco: cli.endereco || "",
+    // Representante / pessoa de contacto que consta na proposta impressa.
+    pessoa_contacto: cli.pessoa_contacto || "",
+    pessoa_funcao: cli.pessoa_funcao || "",
   };
 }
 
