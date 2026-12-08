@@ -135,7 +135,7 @@ exports.atualizar = async (req, res) => {
       endereco: "morada", tipo_cliente: "tipo de cliente", categoria: "categoria",
       setor_atividade: "sector", unidade_negocio: "unidade de negócio",
       provincia: "província", municipio: "município", bairro: "bairro", ativo: "estado",
-      observacoes: "observações",
+      observacoes: "observações", limite_credito: "limite de crédito",
     };
     const alterados = Object.keys(dados).filter(
       (k) => String(dados[k] ?? "") !== String(antes[k] ?? "")

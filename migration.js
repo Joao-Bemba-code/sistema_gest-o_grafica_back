@@ -269,6 +269,15 @@ async function aplicarMigracoesMysql(sequelize) {
 
   // Limite global de dÃ­vida por cliente. 0 (por omissÃ£o) = sem bloqueio.
   await adicionar("sistema", "limite_divida_cliente", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  // Limite de crédito próprio de cada cliente (0 = usa o limite global).
+  await adicionar("cliente", "limite_credito", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  // Pedido de desbloqueio: o Comercial pede com motivo, a Administração decide.
+  await adicionar("cliente", "credito_pedido_estado", "ENUM('pendente','aprovado','rejeitado') NULL");
+  await adicionar("cliente", "credito_pedido_motivo", "TEXT NULL");
+  await adicionar("cliente", "credito_pedido_por", "VARCHAR(200) NULL");
+  await adicionar("cliente", "credito_pedido_em", "DATETIME NULL");
+  await adicionar("cliente", "credito_pedido_decidido_por", "VARCHAR(200) NULL");
+  await adicionar("cliente", "credito_pedido_decidido_em", "DATETIME NULL");
   // Prazo global, juro por atraso e desconto por pagamento antecipado.
   await adicionar("sistema", "prazo_divida_dias", "INT NOT NULL DEFAULT 30");
   await adicionar("sistema", "juro_divida_percentual", "DECIMAL(5,2) NOT NULL DEFAULT 0");

@@ -61,6 +61,13 @@ async function obterLimite(organizacaoId) {
   return (await obterParametros(organizacaoId)).limite;
 }
 
+// Limite efectivo do cliente: o limite próprio, se definido (> 0); caso
+// contrário, o limite global da empresa.
+function limiteDoCliente(cliente, parametros) {
+  const proprio = Math.max(0, numero(cliente?.limite_credito));
+  return proprio > 0 ? proprio : parametros.limite;
+}
+
 // Juro simples: a percentagem configurada incide sobre o saldo em aberto por
 // cada 30 dias de atraso em relação ao prazo global (não é composto).
 function calcularJuro(saldoBase, juroPercentual, diasAtraso) {
@@ -113,15 +120,29 @@ async function buscarFaturas(organizacaoId, clienteId) {
       "id", "numero", "cliente_id", "tipo", "data_emissao", "data_vencimento",
       "total", "valor", "valor_pago", "estado",
     ],
-      include: [{ model: Cliente, attributes: ["id", "nome", "empresa", "credito_desbloqueado"], required: false }],
+      include: [{
+        model: Cliente,
+        attributes: [
+          "id", "nome", "empresa", "credito_desbloqueado", "limite_credito",
+          "credito_pedido_estado", "credito_pedido_motivo",
+        ],
+        required: false,
+      }],
     order: [["data_emissao", "ASC"]],
   });
 }
 
 async function obterAlertas(organizacaoId, clienteId) {
   const parametros = await obterParametros(organizacaoId);
+  // Mesmo com limite global a 0, um cliente pode ter limite próprio definido.
   if (clienteId && parametros.limite <= 0 && !parametros.juroPercentual) {
-    return { parametros, resumo: {}, clientes: [] };
+    const cli = await Cliente.findOne({
+      where: { id: clienteId, organizacao_id: organizacaoId },
+      attributes: ["id", "limite_credito"],
+    });
+    if (Math.max(0, numero(cli?.limite_credito)) <= 0) {
+      return { parametros, resumo: {}, clientes: [] };
+    }
   }
   const faturas = await buscarFaturas(organizacaoId, clienteId);
   const hoje = dataLocal(new Date());
@@ -138,6 +159,9 @@ async function obterAlertas(organizacaoId, clienteId) {
         nome: cliente?.nome || cliente?.empresa || "Cliente não identificado",
         empresa: cliente?.empresa || "",
         creditoDesbloqueado: !!cliente?.credito_desbloqueado,
+        limite: limiteDoCliente(cliente, parametros),
+        pedidoEstado: cliente?.credito_pedido_estado || null,
+        pedidoMotivo: cliente?.credito_pedido_motivo || null,
         saldoBase: 0,
         juro: 0,
         desconto: 0,
@@ -165,18 +189,51 @@ async function obterAlertas(organizacaoId, clienteId) {
     });
   }
 
+  // Quando o painel é global (sem clienteId), inclui também os clientes que
+  // ainda não têm dívida, para que o limite possa ser definido por cliente
+  // mesmo sem dívida. Clientes já presentes (com dívida) não são duplicados.
+  if (!clienteId) {
+    const todos = await Cliente.findAll({
+      where: { organizacao_id: organizacaoId, anulado: false },
+      attributes: ["id", "nome", "empresa", "credito_desbloqueado", "limite_credito", "credito_pedido_estado", "credito_pedido_motivo"],
+    });
+    for (const c of todos) {
+      const id = c.id;
+      if (porCliente.has(id)) continue;
+      const cli = c.toJSON ? c.toJSON() : c;
+      porCliente.set(id, {
+        clienteId: id,
+        nome: cli.nome || cli.empresa || "Cliente não identificado",
+        empresa: cli.empresa || "",
+        creditoDesbloqueado: !!cli.credito_desbloqueado,
+        limite: limiteDoCliente(cli, parametros),
+        pedidoEstado: cli.credito_pedido_estado || null,
+        pedidoMotivo: cli.credito_pedido_motivo || null,
+        saldoBase: 0,
+        juro: 0,
+        desconto: 0,
+        saldoFinal: 0,
+        diasAtrasoMax: 0,
+        quantidadeFaturas: 0,
+        faturas: [],
+      });
+    }
+  }
+
   const clientes = Array.from(porCliente.values())
     .map((c) => {
-      const percentualLimite = parametros.limite > 0 ? (c.saldoFinal / parametros.limite) * 100 : 0;
+      const limite = c.limite > 0 ? c.limite : parametros.limite;
+      const percentualLimite = limite > 0 ? (c.saldoFinal / limite) * 100 : 0;
       const desbloqueado = !!c.creditoDesbloqueado;
       let nivel = "normal";
       // Cliente desbloqueado pela Administração nunca fica "bloqueado", mesmo
       // que ultrapasse o limite (continua a ver o alerta de atenção/atraso).
-      if (!desbloqueado && parametros.limite > 0 && c.saldoFinal >= parametros.limite) nivel = "bloqueado";
-      else if (parametros.limite > 0 && c.saldoFinal >= parametros.limite * 0.8) nivel = "atencao";
+      if (!desbloqueado && limite > 0 && c.saldoFinal >= limite) nivel = "bloqueado";
+      else if (limite > 0 && c.saldoFinal >= limite * 0.8) nivel = "atencao";
       else if (c.diasAtrasoMax > 0) nivel = "vencido";
       return {
         ...c,
+        limite,
         creditoDesbloqueado: desbloqueado,
         bloqueado: nivel === "bloqueado",
         percentualLimite: Number(percentualLimite.toFixed(1)),
@@ -199,6 +256,7 @@ async function obterAlertas(organizacaoId, clienteId) {
     vencidos: clientes.filter((c) => c.diasAtrasoMax > 0).length,
     bloqueados: clientes.filter((c) => c.nivel === "bloqueado").length,
     alertas: clientes.filter((c) => c.alerta).length,
+    pedidosPendentes: clientes.filter((c) => c.pedidoEstado === "pendente").length,
   };
 
   return { parametros, resumo, clientes };
@@ -234,18 +292,51 @@ async function calcularSaldo(organizacaoId, clienteId) {
 
 async function verificar(organizacaoId, clienteId) {
   const parametros = await obterParametros(organizacaoId);
-  // 0 = sem limite configurado: nem vale a pena consultar as faturas.
+  // Mesmo com limite global a 0, o cliente pode ter limite próprio definido.
   if (parametros.limite <= 0 && !parametros.juroPercentual) {
+    const cli = clienteId
+      ? await Cliente.findOne({
+          where: { id: clienteId, organizacao_id: organizacaoId },
+          attributes: ["id", "limite_credito", "credito_desbloqueado", "credito_pedido_estado", "credito_pedido_motivo"],
+        })
+      : null;
+    const limiteProprio = Math.max(0, numero(cli?.limite_credito));
+    if (limiteProprio <= 0) {
+      return {
+        saldo: 0, saldoBase: 0, juro: 0, desconto: 0, limite: 0,
+        prazoDias: parametros.prazoDias, diasAtraso: 0,
+        atingiuLimite: false, bloqueado: false,
+        pedidoEstado: cli?.credito_pedido_estado || null,
+        pedidoMotivo: cli?.credito_pedido_motivo || null,
+        mensagem: "",
+      };
+    }
+    // O cliente tem limite próprio mas sem dívida: não bloqueado, limite próprio.
     return {
-      saldo: 0, saldoBase: 0, juro: 0, desconto: 0, limite: 0,
+      saldo: 0, saldoBase: 0, juro: 0, desconto: 0, limite: limiteProprio,
       prazoDias: parametros.prazoDias, diasAtraso: 0,
-      atingiuLimite: false, bloqueado: false, mensagem: "",
+      atingiuLimite: false, bloqueado: false,
+      desbloqueado: !!cli?.credito_desbloqueado,
+      pedidoEstado: cli?.credito_pedido_estado || null,
+      pedidoMotivo: cli?.credito_pedido_motivo || null,
+      mensagem: "",
     };
   }
   const info = await obterAlertas(organizacaoId, clienteId);
   const cliente = info.clientes.find((c) => c.clienteId === Number(clienteId));
+  // O limite próprio do cliente aplica-se mesmo quando não tem dívida: busca-se
+  // directamente à base de dados para não depender da lista de dívidas.
+  let limiteProprio = 0;
+  if (clienteId) {
+    const cliDb = await Cliente.findOne({
+      where: { id: clienteId, organizacao_id: organizacaoId },
+      attributes: ["limite_credito", "credito_desbloqueado"],
+    });
+    limiteProprio = Math.max(0, numero(cliDb?.limite_credito));
+  }
+  const limiteCliente = cliente?.limite || (limiteProprio > 0 ? limiteProprio : parametros.limite);
   const saldo = cliente?.saldoFinal || 0;
-  const atingiuLimite = parametros.limite > 0 && saldo >= parametros.limite;
+  const atingiuLimite = limiteCliente > 0 && saldo >= limiteCliente;
   const desbloqueado = !!cliente?.creditoDesbloqueado;
   // O desbloqueio da Administração remove o bloqueio sem exigir o pagamento.
   const bloqueado = atingiuLimite && !desbloqueado;
@@ -258,14 +349,16 @@ async function verificar(organizacaoId, clienteId) {
     saldoBase: cliente?.saldoBase || 0,
     juro,
     desconto: cliente?.desconto || 0,
-    limite: parametros.limite,
+    limite: limiteCliente,
     prazoDias: parametros.prazoDias,
     diasAtraso: cliente?.diasAtrasoMax || 0,
     atingiuLimite,
     bloqueado,
     desbloqueado,
+    pedidoEstado: cliente?.pedidoEstado || null,
+    pedidoMotivo: cliente?.pedidoMotivo || null,
     mensagem: bloqueado
-      ? `O cliente tem ${saldo.toLocaleString("pt-AO")} Kz em dívida e atingiu o limite de ${parametros.limite.toLocaleString("pt-AO")} Kz.${avisoVencido} Só a Administração pode criar orçamentos neste caso.`
+      ? `O cliente tem ${saldo.toLocaleString("pt-AO")} Kz em dívida e atingiu o limite de ${limiteCliente.toLocaleString("pt-AO")} Kz.${avisoVencido} Peça autorização à Administração para orçamentar.`
       : "",
   };
 }

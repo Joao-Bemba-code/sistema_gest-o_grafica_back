@@ -150,6 +150,148 @@ exports.bloquearCredito = async (req, res) => {
   }
 };
 
+// O utilizador do Comercial pede autorização à Administração para orçamentar um
+// cliente bloqueado, indicando o motivo. Fica "pendente" até a decisão do admin.
+exports.pedirDesbloqueio = async (req, res) => {
+  try {
+    const motivo = String(req.body?.motivo || "").trim();
+    if (!motivo) {
+      return res.status(422).json({ erro: "Indique o motivo do pedido de autorização." });
+    }
+    const cliente = await Cliente.findOne({
+      where: { id: req.params.clienteId, organizacao_id: req.organizacao_id },
+    });
+    if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
+    if (cliente.credito_desbloqueado) {
+      return res.status(422).json({ erro: "O crédito deste cliente já está desbloqueado." });
+    }
+    if (cliente.credito_pedido_estado === "pendente") {
+      return res.status(409).json({ erro: "Já existe um pedido pendente para este cliente." });
+    }
+    await cliente.update({
+      credito_pedido_estado: "pendente",
+      credito_pedido_motivo: motivo,
+      credito_pedido_por: req.usuario?.nome || null,
+      credito_pedido_em: new Date(),
+      credito_pedido_decidido_por: null,
+      credito_pedido_decidido_em: null,
+    });
+    auditoria.registrar({
+      req,
+      acao: "tesouraria.pedir_desbloqueio_credito",
+      alvoTipo: "cliente",
+      alvoId: cliente.id,
+      detalhe: { motivo },
+    });
+    return res.status(201).json({
+      mensagem: "Pedido de autorização enviado à Administração.",
+      credito_pedido_estado: "pendente",
+    });
+  } catch (e) {
+    console.error("Erro ao pedir desbloqueio de crédito:", e);
+    return res.status(500).json({ erro: "Erro ao registar o pedido de autorização" });
+  }
+};
+
+// A Administração aprova o pedido: o cliente fica desbloqueado e o Comercial
+// pode orçamentá-lo sem pagar as dívidas.
+exports.aprovarDesbloqueio = async (req, res) => {
+  try {
+    if (req.usuario?.perfil !== "admin") {
+      return res.status(403).json({ erro: "Apenas o administrador pode autorizar o desbloqueio." });
+    }
+    const cliente = await Cliente.findOne({
+      where: { id: req.params.clienteId, organizacao_id: req.organizacao_id },
+    });
+    if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
+    await cliente.update({
+      credito_desbloqueado: true,
+      credito_desbloqueado_por: req.usuario?.nome || null,
+      credito_desbloqueado_em: new Date(),
+      credito_pedido_estado: "aprovado",
+      credito_pedido_decidido_por: req.usuario?.nome || null,
+      credito_pedido_decidido_em: new Date(),
+    });
+    auditoria.registrar({
+      req,
+      acao: "tesouraria.aprovar_desbloqueio_credito",
+      alvoTipo: "cliente",
+      alvoId: cliente.id,
+      detalhe: { motivo: cliente.credito_pedido_motivo || null },
+    });
+    return res.json({
+      mensagem: "Pedido autorizado. O cliente pode voltar a ser orçamentado.",
+      credito_pedido_estado: "aprovado",
+      credito_desbloqueado: true,
+    });
+  } catch (e) {
+    console.error("Erro ao autorizar desbloqueio de crédito:", e);
+    return res.status(500).json({ erro: "Erro ao autorizar o pedido" });
+  }
+};
+
+// A Administração rejeita o pedido: o cliente continua bloqueado.
+exports.rejeitarDesbloqueio = async (req, res) => {
+  try {
+    if (req.usuario?.perfil !== "admin") {
+      return res.status(403).json({ erro: "Apenas o administrador pode decidir o pedido." });
+    }
+    const cliente = await Cliente.findOne({
+      where: { id: req.params.clienteId, organizacao_id: req.organizacao_id },
+    });
+    if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
+    await cliente.update({
+      credito_pedido_estado: "rejeitado",
+      credito_pedido_decidido_por: req.usuario?.nome || null,
+      credito_pedido_decidido_em: new Date(),
+    });
+    auditoria.registrar({
+      req,
+      acao: "tesouraria.rejeitar_desbloqueio_credito",
+      alvoTipo: "cliente",
+      alvoId: cliente.id,
+      detalhe: { motivo: cliente.credito_pedido_motivo || null },
+    });
+    return res.json({
+      mensagem: "Pedido rejeitado. O cliente mantém-se bloqueado.",
+      credito_pedido_estado: "rejeitado",
+      credito_desbloqueado: false,
+    });
+  } catch (e) {
+    console.error("Erro ao rejeitar desbloqueio de crédito:", e);
+    return res.status(500).json({ erro: "Erro ao rejeitar o pedido" });
+  }
+};
+
+// Define o limite de crédito próprio de um cliente (0 = usa o limite global).
+exports.atualizarLimiteCredito = async (req, res) => {
+  try {
+    if (req.usuario?.perfil !== "admin") {
+      return res.status(403).json({ erro: "Apenas o administrador pode definir o limite de crédito." });
+    }
+    const valor = Number(req.body?.limite);
+    if (!Number.isFinite(valor) || valor < 0) {
+      return res.status(422).json({ erro: "Limite inválido." });
+    }
+    const cliente = await Cliente.findOne({
+      where: { id: req.params.clienteId, organizacao_id: req.organizacao_id },
+    });
+    if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
+    await cliente.update({ limite_credito: Number(valor.toFixed(2)) });
+    auditoria.registrar({
+      req,
+      acao: "tesouraria.definir_limite_credito",
+      alvoTipo: "cliente",
+      alvoId: cliente.id,
+      detalhe: { limite: Number(valor.toFixed(2)) },
+    });
+    return res.json({ mensagem: "Limite de crédito atualizado.", limite_credito: Number(valor.toFixed(2)) });
+  } catch (e) {
+    console.error("Erro ao atualizar limite de crédito:", e);
+    return res.status(500).json({ erro: "Erro ao atualizar o limite de crédito" });
+  }
+};
+
 exports.buscar = async (req, res) => {
   try {
     const movimento = await TesourariaMovimento.findOne({

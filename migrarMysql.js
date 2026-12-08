@@ -56,6 +56,16 @@
   // ResponsÃ¡vel comercial interno pelo cliente (ficha COM-CLI-01).
   await adicionar("cliente", "responsavel_comercial", "VARCHAR(150) NULL");
 
+  // Limite de crédito próprio de cada cliente (0 = usa o limite global).
+  await adicionar("cliente", "limite_credito", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  // Pedido de desbloqueio: o Comercial pede com motivo, a Administração decide.
+  await adicionar("cliente", "credito_pedido_estado", "ENUM('pendente','aprovado','rejeitado') NULL");
+  await adicionar("cliente", "credito_pedido_motivo", "TEXT NULL");
+  await adicionar("cliente", "credito_pedido_por", "VARCHAR(200) NULL");
+  await adicionar("cliente", "credito_pedido_em", "DATETIME NULL");
+  await adicionar("cliente", "credito_pedido_decidido_por", "VARCHAR(200) NULL");
+  await adicionar("cliente", "credito_pedido_decidido_em", "DATETIME NULL");
+
   // Desbloqueio de crÃ©dito pela AdministraÃ§Ã£o (cliente pode orÃ§ar acima do
   // limite sem pagar as dÃ­vidas).
   await adicionar("cliente", "credito_desbloqueado", "TINYINT(1) NOT NULL DEFAULT 0");

@@ -40,6 +40,16 @@ const Cliente = sequelize.define("cliente", {
   pessoa_email: { type: DataTypes.STRING(150) },
   data_cadastro: { type: DataTypes.DATEONLY },
   observacoes: { type: DataTypes.TEXT },
+  // Limite de crédito próprio do cliente. 0 = usa o limite global da empresa.
+  limite_credito: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
+  // Pedido de desbloqueio de crédito: o Comercial pede (com motivo) e a
+  // Administração decide. Enquanto "pendente", aguarda autorização.
+  credito_pedido_estado: { type: DataTypes.ENUM("pendente", "aprovado", "rejeitado"), allowNull: true },
+  credito_pedido_motivo: { type: DataTypes.TEXT },
+  credito_pedido_por: { type: DataTypes.STRING(200) },
+  credito_pedido_em: { type: DataTypes.DATE, allowNull: true },
+  credito_pedido_decidido_por: { type: DataTypes.STRING(200) },
+  credito_pedido_decidido_em: { type: DataTypes.DATE, allowNull: true },
   // Desbloqueio de crédito concedido pela Administração: o cliente pode voltar
   // a fazer orçamentos mesmo com dívidas acima do limite, sem as pagar.
   credito_desbloqueado: { type: DataTypes.BOOLEAN, defaultValue: false },
