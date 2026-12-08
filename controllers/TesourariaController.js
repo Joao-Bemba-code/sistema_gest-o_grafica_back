@@ -3,6 +3,7 @@ const { Op, fn, col, literal } = require("sequelize");
 const { gerarExcel } = require("../services/tesourariaExcel");
 const auditoria = require("../services/auditoria");
 const limiteDivida = require("../services/limiteDivida");
+const notificacoes = require("../services/notificacoes");
 
 const ESTADOS = ["pendente", "confirmado", "cancelado", "anulado"];
 const TIPOS = ["entrada", "saida", "transferencia"];
@@ -183,6 +184,29 @@ exports.pedirDesbloqueio = async (req, res) => {
       alvoId: cliente.id,
       detalhe: { motivo },
     });
+
+    // A campainha da Administração mostra o pedido com o motivo, para que a
+    // decisão (autorizar/rejeitar) seja tomada na aba Dívidas da Tesouraria.
+    const nomeCliente = cliente.nome || cliente.empresa || `Cliente #${cliente.id}`;
+    const descricao = `Motivo: ${motivo} Solicitado por ${req.usuario?.nome || "utilizador do Comercial"}.`;
+    const admins = await Usuario.findAll({
+      where: { organizacao_id: req.organizacao_id, perfil: "admin", ativo: true },
+      attributes: ["id"],
+    });
+    // Se a organização ainda não tiver administrador ativo, a notificação fica
+    // visível a toda a organização para não perder o pedido.
+    const alvos = admins.length ? admins.map((a) => a.id) : [null];
+    await Promise.all(alvos.map((usuarioId) => notificacoes.criar({
+      organizacaoId: req.organizacao_id,
+      tipo: "comercial",
+      nivel: "warning",
+      icone: "lock",
+      titulo: `Pedido de crédito: ${nomeCliente}`,
+      descricao,
+      link: "/tesouraria?tab=dividas",
+      usuarioId,
+    })));
+
     return res.status(201).json({
       mensagem: "Pedido de autorização enviado à Administração.",
       credito_pedido_estado: "pendente",

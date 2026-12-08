@@ -1,4 +1,13 @@
+const { Op } = require("sequelize");
 const { Notificacao } = require("../models");
+
+// Uma notificação pode ser da organização (usuario_id nulo) ou dirigida a um
+// utilizador específico (ex.: pedido de crédito enviado só à Administração).
+function escopoUtilizador(req) {
+  const usuarioId = req.usuario?.id;
+  if (!usuarioId) return { usuario_id: null };
+  return { [Op.or]: [{ usuario_id: null }, { usuario_id: usuarioId }] };
+}
 
 // Notificações antigas de requisição de material foram guardadas com um link
 // genérico ("/estoque"), o que deixava o utilizador sem caminho para o painel
@@ -19,7 +28,7 @@ function linkParaAprovacao(n) {
 exports.listar = async (req, res) => {
   try {
     const { limite = 30, apenas_nao_lidas } = req.query;
-    const where = { organizacao_id: req.organizacao_id };
+    const where = { organizacao_id: req.organizacao_id, ...escopoUtilizador(req) };
     if (apenas_nao_lidas === "true") where.lida = false;
     const registos = await Notificacao.findAll({
       where,
@@ -37,7 +46,7 @@ exports.listar = async (req, res) => {
 exports.marcarLida = async (req, res) => {
   try {
     const notif = await Notificacao.findOne({
-      where: { id: req.params.id, organizacao_id: req.organizacao_id },
+      where: { id: req.params.id, organizacao_id: req.organizacao_id, ...escopoUtilizador(req) },
     });
     if (!notif) return res.status(404).json({ erro: "Notificação não encontrada" });
     if (!notif.lida) await notif.update({ lida: true });
@@ -52,7 +61,7 @@ exports.marcarTodasLidas = async (req, res) => {
   try {
     await Notificacao.update(
       { lida: true },
-      { where: { organizacao_id: req.organizacao_id, lida: false } }
+      { where: { organizacao_id: req.organizacao_id, lida: false, ...escopoUtilizador(req) } }
     );
     return res.json({ mensagem: "Todas as notificações marcadas como lidas" });
   } catch (e) {
