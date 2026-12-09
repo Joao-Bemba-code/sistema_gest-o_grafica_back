@@ -79,6 +79,14 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("cliente", "referencia_interna", "VARCHAR(200) NULL");
   // ResponsÃ¡vel comercial interno pelo cliente (ficha COM-CLI-01).
   await adicionar("cliente", "responsavel_comercial", "VARCHAR(150) NULL");
+  // Ambito do fornecedor: nacional ou internacional (importacao).
+  await adicionar("cliente", "ambito", "VARCHAR(20) NOT NULL DEFAULT 'nacional'");
+  // Perfil aduaneiro: 0 = fornecedor normal, 1 = despachante aduaneiro.
+  await adicionar("cliente", "despachante_aduaneiro", "TINYINT(1) NOT NULL DEFAULT 0");
+  // Fornecedor (do cadastro) ligado ao processo de importacao.
+  await adicionar("importacoes", "fornecedor_id", "INT NULL");
+  // Honorarios do despachante repartidos: reembolsos e honorarios do servico.
+  await adicionar("importacoes", "despesas_aduancias", "DECIMAL(14,2) NOT NULL DEFAULT 0");
 
   // HistÃ³rico de mudanÃ§as de estado das mÃ¡quinas (JSON: [{estado,data,motivo}])
   await adicionar("maquina", "historico_estados", "JSON NULL");
@@ -293,6 +301,8 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("pedido", "conta_bancaria_id", "INT NULL");
   await adicionar("pedido", "compra_direta", "TINYINT(1) NOT NULL DEFAULT 0");
   await adicionar("pedido", "cotacao_id", "INT NULL");
+  await adicionar("pedido", "moeda", "VARCHAR(5) NOT NULL DEFAULT 'AOA'");
+  await adicionar("pedido", "cambio", "DECIMAL(14,4) NOT NULL DEFAULT 1");
 
   // AlÃ§adas de compras, cotaÃ§Ãµes e anti-fracionamento (manual GK-CP-MCP-001/2026).
   await adicionar("sistema", "compras_exige_aprovacao", "TINYINT(1) NOT NULL DEFAULT 1");

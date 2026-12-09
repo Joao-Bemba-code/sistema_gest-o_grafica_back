@@ -6,6 +6,12 @@ const Cliente = sequelize.define("cliente", {
   organizacao_id: { type: DataTypes.INTEGER, allowNull: false },
   codigo: { type: DataTypes.STRING(30) },
   tipo: { type: DataTypes.ENUM("cliente", "fornecedor"), defaultValue: "cliente" },
+  // Âmbito do fornecedor: nacional (compra no país) ou internacional (importação).
+  // Aplica-se só a fornecedores; clientes ficam no valor por omissão.
+  ambito: { type: DataTypes.STRING(20), defaultValue: "nacional" },
+  // Perfil aduaneiro do fornecedor: false = fornecedor normal, true =
+  // despachante aduaneiro (transitário) que trata do desembaraço.
+  despachante_aduaneiro: { type: DataTypes.BOOLEAN, defaultValue: false },
   nome: { type: DataTypes.STRING(200), allowNull: false },
   empresa: { type: DataTypes.STRING(200) },
   nif: { type: DataTypes.STRING(20) },

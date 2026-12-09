@@ -123,6 +123,8 @@ function serializar(p) {
     numero: p.numero,
     fornecedor_id: p.fornecedor_id,
     fornecedor_nome: p.fornecedor_nome,
+    moeda: p.moeda || "AOA",
+    cambio: Number(p.cambio) || 1,
     estado: p.estado,
     observacoes: p.observacoes,
     solicitado_por: p.solicitado_por,
@@ -263,12 +265,15 @@ exports.criar = async (req, res) => {
     const {
       fornecedor_id, fornecedor_nome, itens, observacoes, solicitado_por, data_pedido,
       forma_pagamento, data_vencimento, metodo_pagamento, conta_bancaria_id,
-      compra_direta, cotacao_id,
+      compra_direta, cotacao_id, moeda, cambio,
     } = req.body;
     if (!fornecedor_nome || !String(fornecedor_nome).trim()) {
       await t.rollback();
       return res.status(422).json({ erro: "Informe o fornecedor do pedido" });
     }
+    const MOEDAS_PEDIDO = ["EUR", "USD", "AOA"];
+    const moedaPedido = MOEDAS_PEDIDO.includes(String(moeda || "").toUpperCase()) ? String(moeda).toUpperCase() : "AOA";
+    const cambioPedido = parseNum(cambio) > 0 ? parseNum(cambio) : 1;
     const compraDireta = !!compra_direta;
     const itensEntrada = Array.isArray(itens) ? itens : [];
     let normalizados = [];
@@ -382,6 +387,8 @@ exports.criar = async (req, res) => {
         aprovado_por: criarComoAprovado ? (req.usuario?.nome || null) : null,
         aprovacao_nivel: criarComoAprovado ? (exigeDirecao ? "direcao" : "compras") : null,
         total,
+        moeda: moedaPedido,
+        cambio: cambioPedido,
         forma_pagamento: forma,
         data_vencimento: vencimento,
         conta_bancaria_id: forma === "a_vista" ? contaId : null,

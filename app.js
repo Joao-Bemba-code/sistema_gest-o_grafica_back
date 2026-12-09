@@ -162,7 +162,8 @@ function criarApp(opcoes = {}) {
     app.use("/api/configuracoes", require("./routers/configuracoes"));
     app.use("/api/fornecedores", require("./routers/fornecedores"));
     app.use("/api/pedidos", require("./routers/pedidos"));
-    app.use("/api/cotacoes", require("./routers/cotacoes"));
+    app.use("/api/importacoes", require("./routers/importacoes"));
+app.use("/api/cotacoes", require("./routers/cotacoes"));
   app.use("/api/requisicoes-material", require("./routers/requisicoes-material"));
     app.use("/api/servicos", require("./routers/servicos"));
     app.use("/api/servicos-executados", require("./routers/servicos-executados"));

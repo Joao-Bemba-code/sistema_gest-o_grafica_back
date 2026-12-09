@@ -23,6 +23,8 @@ const Pedido = sequelize.define("pedido", {
   data_pedido: { type: DataTypes.DATE },
   data_recebimento: { type: DataTypes.DATE },
   total: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
+  moeda: { type: DataTypes.STRING(5), defaultValue: "AOA" },
+  cambio: { type: DataTypes.DECIMAL(14, 4), defaultValue: 1 },
   // Crédito de fornecedor: "a_vista" liquida na criação; "credito" fica em
   // aberto até ser registado o pagamento.
   forma_pagamento: { type: DataTypes.STRING(20), defaultValue: "a_vista" },

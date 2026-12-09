@@ -23,6 +23,7 @@ const Fornecedor = require("./Fornecedor");
 const Sequencia = require("./Sequencia");
 const Pedido = require("./Pedido");
 const PedidoItem = require("./PedidoItem");
+const Importacao = require("./Importacao");
 const Cotacao = require("./Cotacao");
 const CotacaoAnexo = require("./CotacaoAnexo");
 const RequisicaoMaterial = require("./RequisicaoMaterial");
@@ -226,6 +227,15 @@ Sequencia.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 Organizacao.hasMany(Pedido, { foreignKey: "organizacao_id" });
 Pedido.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
+// Importação e despacho aduaneiro (Compras F06): ligada à ordem de compra.
+Organizacao.hasMany(Importacao, { foreignKey: "organizacao_id" });
+Importacao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+Pedido.hasMany(Importacao, { foreignKey: "pedido_id", as: "importacoes" });
+Importacao.belongsTo(Pedido, { foreignKey: "pedido_id" });
+Importacao.belongsTo(Cliente, { foreignKey: "fornecedor_id", as: "fornecedor" });
+Usuario.hasMany(Importacao, { foreignKey: "usuario_id", as: "importacoes" });
+Importacao.belongsTo(Usuario, { foreignKey: "usuario_id", as: "usuario" });
+
 Organizacao.hasMany(Cotacao, { foreignKey: "organizacao_id" });
 Cotacao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 Cotacao.hasMany(CotacaoAnexo, { foreignKey: "cotacao_id", as: "anexos" });
@@ -382,6 +392,7 @@ module.exports = {
   Sequencia,
   Pedido,
   PedidoItem,
+  Importacao,
   Cotacao,
   CotacaoAnexo,
   RequisicaoMaterial,

@@ -30,6 +30,19 @@ function gerarCodigo(tipo, id) {
 function normalizarDados(body) {
   const dados = { ...body };
   delete dados.organizacao_id;
+  // Um fornecedor é nacional ou internacional; um cliente fica sempre nacional.
+  if (String(dados.tipo || "").toLowerCase() === "fornecedor") {
+    dados.ambito = dados.ambito === "internacional" ? "internacional" : "nacional";
+  } else if (dados.tipo) {
+    dados.ambito = "nacional";
+  }
+  // Só fornecedores podem ser despachantes aduaneiros.
+  if (dados.tipo !== undefined) {
+    dados.despachante_aduaneiro =
+      String(dados.tipo).toLowerCase() === "fornecedor" &&
+      (dados.despachante_aduaneiro === true || dados.despachante_aduaneiro === "true" ||
+        dados.despachante_aduaneiro === 1 || dados.despachante_aduaneiro === "1");
+  }
   if (dados.dataCadastro !== undefined) {
     dados.data_cadastro = dados.dataCadastro || null;
     delete dados.dataCadastro;
@@ -101,9 +114,22 @@ exports.buscarPorId = async (req, res) => {
   }
 };
 
+// Fornecedor internacional tem de indicar o país de origem.
+function validarFornecedor(dados, atual) {
+  const tipo = dados.tipo !== undefined ? dados.tipo : atual?.tipo;
+  const ambito = dados.ambito !== undefined ? dados.ambito : atual?.ambito;
+  const pais = dados.pais !== undefined ? dados.pais : atual?.pais;
+  if (tipo === "fornecedor" && ambito === "internacional" && !String(pais || "").trim()) {
+    return "Indique o país de origem do fornecedor internacional";
+  }
+  return null;
+}
+
 exports.criar = async (req, res) => {
   try {
     const dados = normalizarDados(req.body);
+    const invalido = validarFornecedor(dados, null);
+    if (invalido) return res.status(422).json({ erro: invalido });
     const cliente = await Cliente.create({ ...dados, organizacao_id: req.organizacao_id });
     if (!cliente.codigo) {
       await cliente.update({ codigo: gerarCodigo(cliente.tipo, cliente.id) });
@@ -128,6 +154,8 @@ exports.atualizar = async (req, res) => {
     });
     if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
     const dados = normalizarDados(req.body);
+    const invalido = validarFornecedor(dados, cliente);
+    if (invalido) return res.status(422).json({ erro: invalido });
     // Compara com os valores anteriores para descrever o que mudou no histórico.
     const antes = cliente.toJSON ? cliente.toJSON() : cliente;
     const rotulos = {
@@ -136,6 +164,8 @@ exports.atualizar = async (req, res) => {
       setor_atividade: "sector", unidade_negocio: "unidade de negócio",
       provincia: "província", municipio: "município", bairro: "bairro", ativo: "estado",
       observacoes: "observações", limite_credito: "limite de crédito",
+      ambito: "âmbito do fornecedor", pais: "país",
+      despachante_aduaneiro: "perfil aduaneiro",
     };
     const alterados = Object.keys(dados).filter(
       (k) => String(dados[k] ?? "") !== String(antes[k] ?? "")
