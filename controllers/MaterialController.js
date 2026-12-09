@@ -199,11 +199,14 @@ exports.movimentar = async (req, res) => {
       cliente_nome = cliente_nome || "Consumo interno";
       fornecedor_nome = fornecedor_nome || "Consumo interno";
     }
-    if (tipo === "saida" && !cliente_nome && !String(motivo || "").toLowerCase().includes("transfer")) {
+    // Acerto de inventário não tem cliente nem fornecedor: a contagem física
+    // corrige o stock e fica registada com o motivo "Inventário físico".
+    const acertoInventario = String(motivo || "").toLowerCase().includes("invent");
+    if (tipo === "saida" && !cliente_nome && !String(motivo || "").toLowerCase().includes("transfer") && !acertoInventario) {
       await t.rollback();
       return res.status(422).json({ erro: "Informe o cliente para registar a saída" });
     }
-    if (tipo === "entrada" && !fornecedor_nome) {
+    if (tipo === "entrada" && !fornecedor_nome && !acertoInventario) {
       await t.rollback();
       return res.status(422).json({ erro: "Informe o fornecedor para registar a entrada" });
     }

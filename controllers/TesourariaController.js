@@ -228,6 +228,9 @@ exports.aprovarDesbloqueio = async (req, res) => {
       where: { id: req.params.clienteId, organizacao_id: req.organizacao_id },
     });
     if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
+    // O admin pode autorizar directamente a partir do orçamento, indicando o
+    // motivo. O motivo do pedido anterior mantém-se quando não é enviado.
+    const motivo = String(req.body?.motivo || "").trim();
     await cliente.update({
       credito_desbloqueado: true,
       credito_desbloqueado_por: req.usuario?.nome || null,
@@ -235,6 +238,7 @@ exports.aprovarDesbloqueio = async (req, res) => {
       credito_pedido_estado: "aprovado",
       credito_pedido_decidido_por: req.usuario?.nome || null,
       credito_pedido_decidido_em: new Date(),
+      ...(motivo ? { credito_pedido_motivo: motivo } : {}),
     });
     auditoria.registrar({
       req,
@@ -265,6 +269,11 @@ exports.rejeitarDesbloqueio = async (req, res) => {
     });
     if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
     await cliente.update({
+      // Rejeitar garante o bloqueio: sem isto, uma autorização anterior deixava
+      // o cliente desbloqueado contra a decisão da Administração.
+      credito_desbloqueado: false,
+      credito_desbloqueado_por: null,
+      credito_desbloqueado_em: null,
       credito_pedido_estado: "rejeitado",
       credito_pedido_decidido_por: req.usuario?.nome || null,
       credito_pedido_decidido_em: new Date(),
