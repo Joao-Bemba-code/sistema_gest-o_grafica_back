@@ -239,12 +239,19 @@ exports.movimentar = async (req, res) => {
       }
       await destino.update({ quantidade: parseFloat(destino.quantidade) + qtd }, { transaction: t });
     } else {
-      const disponivel = parseFloat(material.quantidade) - parseFloat(material.estoque_reservado);
-      if (disponivel < qtd) {
-        await t.rollback();
-        return res.status(422).json({ erro: `Quantidade insuficiente em estoque (disponível ${disponivel} ${material.unidade})` });
+      // Acerto de inventário corrige a quantidade física: pode reduzir para
+      // menos do que o reservado, porque a contagem é a verdade de campo. Nesse
+      // caso, o reservado é limitado à nova quantidade para não ficar negativo.
+      if (!acertoInventario) {
+        const disponivel = parseFloat(material.quantidade) - parseFloat(material.estoque_reservado);
+        if (disponivel < qtd) {
+          await t.rollback();
+          return res.status(422).json({ erro: `Quantidade insuficiente em estoque (disponível ${disponivel} ${material.unidade})` });
+        }
       }
-      await material.update({ quantidade: parseFloat(material.quantidade) - qtd }, { transaction: t });
+      const novaQtd = parseFloat(material.quantidade) - qtd;
+      const novoReservado = Math.min(parseFloat(material.estoque_reservado || 0), Math.max(0, novaQtd));
+      await material.update({ quantidade: novaQtd, estoque_reservado: novoReservado }, { transaction: t });
     }
     const movimento = await MovimentoEstoque.create(
       {

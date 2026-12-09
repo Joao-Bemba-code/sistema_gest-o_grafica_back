@@ -247,6 +247,29 @@ exports.aprovarDesbloqueio = async (req, res) => {
       alvoId: cliente.id,
       detalhe: { motivo: cliente.credito_pedido_motivo || null },
     });
+
+    // Avisa o Comercial que pediu a autorização para que possa orçamentar o
+    // cliente. Sem isto, o pedido ficava aprovado mas ninguém era avisado.
+    const nomeCliente = cliente.nome || cliente.empresa || `Cliente #${cliente.id}`;
+    const solicitante = cliente.credito_pedido_por;
+    if (solicitante) {
+      const usuarios = await Usuario.findAll({
+        where: { organizacao_id: req.organizacao_id, nome: solicitante, ativo: true },
+        attributes: ["id"],
+      });
+      const alvos = usuarios.length ? usuarios.map((u) => u.id) : [null];
+      await Promise.all(alvos.map((usuarioId) => notificacoes.criar({
+        organizacaoId: req.organizacao_id,
+        tipo: "comercial",
+        nivel: "success",
+        icone: "check_circle",
+        titulo: `Crédito autorizado: ${nomeCliente}`,
+        descricao: `A Administração autorizou o orçamento para ${nomeCliente}. Já pode orçamentar este cliente.`,
+        link: "/orcamentos/novo",
+        usuarioId,
+      })));
+    }
+
     return res.json({
       mensagem: "Pedido autorizado. O cliente pode voltar a ser orçamentado.",
       credito_pedido_estado: "aprovado",
@@ -285,6 +308,28 @@ exports.rejeitarDesbloqueio = async (req, res) => {
       alvoId: cliente.id,
       detalhe: { motivo: cliente.credito_pedido_motivo || null },
     });
+
+    // Avisa o Comercial que o pedido foi rejeitado, para não ficar à espera.
+    const nomeClienteR = cliente.nome || cliente.empresa || `Cliente #${cliente.id}`;
+    const solicitanteR = cliente.credito_pedido_por;
+    if (solicitanteR) {
+      const usuariosR = await Usuario.findAll({
+        where: { organizacao_id: req.organizacao_id, nome: solicitanteR, ativo: true },
+        attributes: ["id"],
+      });
+      const alvosR = usuariosR.length ? usuariosR.map((u) => u.id) : [null];
+      await Promise.all(alvosR.map((usuarioId) => notificacoes.criar({
+        organizacaoId: req.organizacao_id,
+        tipo: "comercial",
+        nivel: "error",
+        icone: "cancel",
+        titulo: `Crédito rejeitado: ${nomeClienteR}`,
+        descricao: `A Administração rejeitou o pedido de orçamento para ${nomeClienteR}. O cliente mantém-se bloqueado.`,
+        link: "/tesouraria?tab=dividas",
+        usuarioId,
+      })));
+    }
+
     return res.json({
       mensagem: "Pedido rejeitado. O cliente mantém-se bloqueado.",
       credito_pedido_estado: "rejeitado",
