@@ -48,6 +48,10 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("material", "lucro", "DECIMAL(5,2) NULL DEFAULT 0");
   await adicionar("material", "mover_estoque", "TINYINT(1) NOT NULL DEFAULT 1");
 
+  // Requisição de compra de importação (fornecedor internacional/transitário):
+  // sem preço na encomenda — o valor entra no processo de importação.
+  await adicionar("pedido", "importacao", "TINYINT(1) NOT NULL DEFAULT 0");
+
   // Dados bancÃ¡rios da organizaÃ§Ã£o impressos nos PDFs (orÃ§amentos e faturas).
   await adicionar("organizacao", "banco_nome", "VARCHAR(150) NULL");
   await adicionar("organizacao", "banco_iban", "VARCHAR(50) NULL");
