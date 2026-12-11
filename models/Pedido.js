@@ -36,6 +36,9 @@ const Pedido = sequelize.define("pedido", {
   usuario_id: { type: DataTypes.INTEGER },
   // Compra direta (serviços/compra sem entrada em stock): não movimenta stock na receção.
   compra_direta: { type: DataTypes.BOOLEAN, defaultValue: false },
+  // Encomenda de importação (fornecedor internacional ou transitário): a
+  // requisição leva só material e quantidade; o preço entra na importação.
+  importacao: { type: DataTypes.BOOLEAN, defaultValue: false },
   // Cotação de origem (quando a compra foi gerada a partir de uma cotação selecionada).
   cotacao_id: { type: DataTypes.INTEGER },
   deleted: { type: DataTypes.BOOLEAN, defaultValue: false },

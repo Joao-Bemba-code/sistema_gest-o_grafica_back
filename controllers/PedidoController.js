@@ -1,4 +1,4 @@
-const { sequelize, Pedido, PedidoItem, Material, MovimentoEstoque, Sequencia, Sistema, TesourariaMovimento, ContaBancaria } = require("../models");
+const { sequelize, Pedido, PedidoItem, Material, MovimentoEstoque, Sequencia, Sistema, TesourariaMovimento, ContaBancaria, Cliente } = require("../models");
 const { Op, Transaction } = require("sequelize");
 const notificacoesService = require("../services/notificacoes");
 
@@ -107,6 +107,9 @@ async function lancarPagamento({ pedido, req, t, valor, contaId, metodo, dataPag
 }
 
 function serializar(p) {
+  const totalPedido = Number(p.total) || 0;
+  const valorPago = Number(p.valor_pago) || 0;
+  const semPreco = !!p.importacao && totalPedido <= 0;
   const itens = (p.pedido_items || []).map((i) => ({
     id: i.id,
     material_id: i.material_id,
@@ -138,18 +141,43 @@ function serializar(p) {
     data_envio: p.data_envio,
     data_pedido: p.data_pedido || p.createdAt,
     data_recebimento: p.data_recebimento,
-    total: Number(p.total) || 0,
+    total: totalPedido,
+    // Encomenda de importação: o preço entra no processo de importação, por
+    // isso não há valor a pagar na encomenda enquanto o preço estiver a zero.
+    importacao: !!p.importacao,
     forma_pagamento: p.forma_pagamento || "a_vista",
     data_vencimento: p.data_vencimento || null,
-    valor_pago: Number(p.valor_pago) || 0,
-    saldo: Math.max(0, Number((Number(p.total) || 0) - (Number(p.valor_pago) || 0)).toFixed(2)),
-    pago: Number((Number(p.total) || 0) - (Number(p.valor_pago) || 0)) <= 0.005,
+    valor_pago: valorPago,
+    saldo: semPreco ? 0 : Math.max(0, Number((totalPedido - valorPago).toFixed(2))),
+    pago: semPreco ? false : (totalPedido - valorPago) <= 0.005,
     data_pagamento: p.data_pagamento || null,
     metodo_pagamento: p.metodo_pagamento || null,
     conta_bancaria_id: p.conta_bancaria_id || null,
     itens,
     pendente: itens.some((i) => i.quantidade_recebida < i.quantidade),
   };
+}
+
+// Fornecedor internacional ou transitário (despachante aduaneiro): a compra
+// dele passa por importação. Nesse caso a requisição leva só material e
+// quantidade — o preço entra no processo de importação.
+async function fornecedorExigeImportacao({ organizacao_id, fornecedor_id, fornecedor_nome }) {
+  try {
+    let fornecedor = null;
+    if (fornecedor_id) {
+      fornecedor = await Cliente.findOne({ where: { id: fornecedor_id, organizacao_id } });
+    }
+    if (!fornecedor && String(fornecedor_nome || "").trim()) {
+      fornecedor = await Cliente.findOne({
+        where: { nome: String(fornecedor_nome).trim(), organizacao_id },
+      });
+    }
+    if (!fornecedor) return false;
+    return fornecedor.ambito === "internacional" || !!fornecedor.despachante_aduaneiro;
+  } catch (e) {
+    console.error("Erro ao verificar o âmbito do fornecedor:", e.message);
+    return false;
+  }
 }
 
 // Limites da alçada de compras (manual GK-CP-MCP-001/2026). Quando a empresa
@@ -276,8 +304,13 @@ exports.criar = async (req, res) => {
     const cambioPedido = parseNum(cambio) > 0 ? parseNum(cambio) : 1;
     const compraDireta = !!compra_direta;
     const itensEntrada = Array.isArray(itens) ? itens : [];
+    const importacao = await fornecedorExigeImportacao({
+      organizacao_id: req.organizacao_id,
+      fornecedor_id,
+      fornecedor_nome,
+    });
     let normalizados = [];
-    if (!compraDireta) {
+    if (!compraDireta && !importacao) {
       const erroPreco = validarPrecos(itensEntrada);
       if (erroPreco) {
         await t.rollback();
@@ -379,6 +412,7 @@ exports.criar = async (req, res) => {
         fornecedor_id: fornecedor_id || null,
         fornecedor_nome: String(fornecedor_nome).trim(),
         estado: criarComoAprovado ? "aprovado" : "pendente",
+        importacao,
         observacoes: observacoes || null,
         solicitado_por: solicitado_por || null,
         data_pedido: data_pedido || new Date(),
@@ -406,6 +440,9 @@ exports.criar = async (req, res) => {
     if (cotacaoOrigem) { try { await cotacaoOrigem.update({ estado: "comprada", pedido_id: pedido.id }, { transaction: t }); } catch (_) {} }
     //     // Pagamento é registado manualmente (acção "Registar pagamento") para manter controlo e comprovativo.
     await t.commit();
+    const valorTexto = importacao
+      ? "preço a definir na importação"
+      : `${Number(total.toFixed(2))} Kz`;
     try {
       const nivel = exigeDirecao ? "Direção" : "Compras";
       if (criarComoAprovado) {
@@ -415,7 +452,7 @@ exports.criar = async (req, res) => {
           nivel: "success",
           icone: "verified",
           titulo: `Compra ${numero} registada e aprovada (OC)`,
-          descricao: `${normalizados.length} item(ns) para ${String(fornecedor_nome).trim()} — ${Number(total.toFixed(2))} Kz. Aprovada por ${req.usuario?.nome || "responsável"} (${exigeDirecao ? "Direção" : "Compras"}).`,
+          descricao: `${normalizados.length} item(ns) para ${String(fornecedor_nome).trim()} — ${valorTexto}. Aprovada por ${req.usuario?.nome || "responsável"} (${exigeDirecao ? "Direção" : "Compras"}).`,
           link: "/compras",
           usuarioId: null,
         });
@@ -427,7 +464,7 @@ exports.criar = async (req, res) => {
           nivel: "warning",
           icone: "hourglass_top",
           titulo: `Requisição de compra ${numero} aguarda aprovação (${nivel})`,
-          descricao: `${normalizados.length} item(ns) para ${String(fornecedor_nome).trim()} — ${Number(total.toFixed(2))} Kz. Solicitada por ${solicitado_por || req.usuario?.nome || "utilizador"}.${fracionamentoSuspeito ? ` Soma mensal ao fornecedor: ${Number((somaMesFornecedor + total).toFixed(2))} Kz (fracionamento).` : ""}`,
+          descricao: `${normalizados.length} item(ns) para ${String(fornecedor_nome).trim()} — ${valorTexto}. Solicitada por ${solicitado_por || req.usuario?.nome || "utilizador"}.${fracionamentoSuspeito ? ` Soma mensal ao fornecedor: ${Number((somaMesFornecedor + total).toFixed(2))} Kz (fracionamento).` : ""}`,
           link: "/compras",
           usuarioId: null,
         });
@@ -438,7 +475,7 @@ exports.criar = async (req, res) => {
           nivel: "info",
           icone: "assignment",
           titulo: `A sua requisição ${numero} foi submetida`,
-          descricao: `A requisição para ${String(fornecedor_nome).trim()} (${Number(total.toFixed(2))} Kz) ficou pendente de aprovação.`,
+          descricao: `A requisição para ${String(fornecedor_nome).trim()} (${valorTexto}) ficou pendente de aprovação.`,
           link: "/compras",
           usuarioId: req.usuario.id,
         });

@@ -48,6 +48,10 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("material", "lucro", "DECIMAL(5,2) NULL DEFAULT 0");
   await adicionar("material", "mover_estoque", "TINYINT(1) NOT NULL DEFAULT 1");
 
+  // Requisição de compra de importação (fornecedor internacional/transitário):
+  // sem preço na encomenda — o valor entra no processo de importação.
+  await adicionar("pedido", "importacao", "TINYINT(1) NOT NULL DEFAULT 0");
+
   // Dados bancÃ¡rios da organizaÃ§Ã£o impressos nos PDFs (orÃ§amentos e faturas).
   await adicionar("organizacao", "banco_nome", "VARCHAR(150) NULL");
   await adicionar("organizacao", "banco_iban", "VARCHAR(50) NULL");
@@ -87,6 +91,59 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("importacoes", "fornecedor_id", "INT NULL");
   // Honorarios do despachante repartidos: reembolsos e honorarios do servico.
   await adicionar("importacoes", "despesas_aduancias", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  // Desalfandegamento: manifesto, DU/ASYCUDA, encargos, canal, libertação e saída.
+  // Data prevista de chegada da encomenda e controlo do alerta enviado.
+  await adicionar("importacoes", "data_prevista_chegada", "DATE NULL");
+  await adicionar("importacoes", "alerta_chegada_em", "DATE NULL");
+  await adicionar("importacoes", "manifesto_numero", "VARCHAR(100) NULL");
+  await adicionar("importacoes", "data_chegada", "DATE NULL");
+  await adicionar("importacoes", "terminal", "VARCHAR(150) NULL");
+  await adicionar("importacoes", "du_registado_em", "DATE NULL");
+  await adicionar("importacoes", "referencia_rupe", "VARCHAR(100) NULL");
+  await adicionar("importacoes", "emolumentos", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "iva_importacao", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "impostos_especiais", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "total_encargos", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "encargos_pagos", "TINYINT(1) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "data_pagamento_encargos", "DATE NULL");
+  await adicionar("importacoes", "canal_conferencia", "VARCHAR(20) NOT NULL DEFAULT 'pendente'");
+  await adicionar("importacoes", "nota_desalfandegamento", "VARCHAR(100) NULL");
+  await adicionar("importacoes", "data_desalfandegamento", "DATE NULL");
+  await adicionar("importacoes", "taxas_terminal", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "nota_saida", "VARCHAR(100) NULL");
+  await adicionar("importacoes", "data_saida", "DATE NULL");
+  await adicionar("importacoes", "estoque_lancado", "TINYINT(1) NOT NULL DEFAULT 0");
+  // Encomenda: Commercial Invoice, valor da mercadoria e incoterm.
+  await adicionar("importacoes", "fatura_comercial", "VARCHAR(100) NULL");
+  await adicionar("importacoes", "valor_mercadoria_moeda", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  // Em transito: CNCA, frete, seguro e data de envio.
+  await adicionar("importacoes", "cnca", "VARCHAR(100) NULL");
+  await adicionar("importacoes", "frete", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "seguro", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "data_envio", "DATE NULL");
+  // Desalfandegamento: data da taxa de cambio do BNA.
+  await adicionar("importacoes", "data_cambio_bna", "DATE NULL");
+  // Conclusao: confirmacao da rececao fisica no armazem.
+  await adicionar("importacoes", "rececao_confirmada", "TINYINT(1) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "data_rececao_fisica", "DATE NULL");
+  await adicionar("importacoes", "recebido_por", "VARCHAR(150) NULL");
+  await adicionar("importacoes", "armazem_entrada", "VARCHAR(150) NULL");
+  // Conferencia de quantidades e divergencias na recepcao.
+  await adicionar("importacoes", "conferencia_itens", "JSON NULL");
+  await adicionar("importacoes", "estado_conferencia", "VARCHAR(20) NOT NULL DEFAULT 'pendente'");
+  await adicionar("importacoes", "motivo_divergencia", "TEXT NULL");
+  // Registo do fecho (stock antes/depois) e rastreabilidade.
+  await adicionar("importacoes", "resumo_fecho", "JSON NULL");
+  await adicionar("importacoes", "documento_entrada", "VARCHAR(50) NULL");
+  await adicionar("importacoes", "fechado_em", "DATETIME NULL");
+  await adicionar("importacoes", "fechado_por", "VARCHAR(150) NULL");
+  // Estados novos do processo: o antigo 'recebido' passa a 'concluida'.
+  await sequelize.query(
+    "UPDATE `importacoes` SET `estado` = 'concluida' WHERE `estado` = 'recebido'"
+  );
+  await sequelize.query(
+    "UPDATE `importacoes` SET `estado` = 'encomendada' WHERE `estado` IS NULL OR `estado` = ''"
+  );
 
   // HistÃ³rico de mudanÃ§as de estado das mÃ¡quinas (JSON: [{estado,data,motivo}])
   await adicionar("maquina", "historico_estados", "JSON NULL");
@@ -217,6 +274,13 @@ async function aplicarMigracoesMysql(sequelize) {
        ENUM('manual','op','ajuste','nf_e','reserva','devolucao','pedido','requisicao_material') NOT NULL DEFAULT 'manual'`
     );
     console.log("MIGRAÃ‡ÃƒO: movimento_estoque.referencia_tipo inclui 'requisicao_material'");
+  }
+  if (refs.length && !refs[0].COLUMN_TYPE.includes("importacao")) {
+    await sequelize.query(
+      `ALTER TABLE \`movimento_estoque\` MODIFY \`referencia_tipo\`
+       ENUM('manual','op','ajuste','nf_e','reserva','devolucao','pedido','requisicao_material','importacao') NOT NULL DEFAULT 'manual'`
+    );
+    console.log("MIGRAÃ‡ÃƒO: movimento_estoque.referencia_tipo inclui 'importacao'");
   }
 
   // RequisiÃ§Ã£o de material acabado / consumo interno nÃ£o tem cliente.
@@ -763,6 +827,8 @@ async function aplicarMigracoesSql(sequelize) {
  */
 async function executarMigracoes(sequelize) {
   const usaMysql = sequelize.getDialect() === "mysql";
+  // Arranque silencioso confunde: avisar ja que a preparacao comecou.
+  console.log("MIGRACOES: a preparar a base de dados (pode demorar ~1 minuto)...");
 
   if (usaMysql) {
     try {
@@ -790,6 +856,7 @@ async function executarMigracoes(sequelize) {
     process.env.DB_SYNC_ALTER === "true" ||
     (process.env.DB_SYNC_ALTER !== "false" && process.env.NODE_ENV !== "production");
   try {
+    console.log(`MIGRACOES: a sincronizar tabelas (alter=${syncAlter})...`);
     await sequelize.sync(syncAlter ? { alter: true } : {});
     console.log(`Base de dados sincronizada (alter=${syncAlter})`);
   } catch (e) {
