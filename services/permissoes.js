@@ -1,22 +1,22 @@
-﻿// ===== DefiniÃ§Ãµes de papÃ©is (perfis) e permissÃµes =====
-// MÃ³dulos disponÃ­veis no sistema
+// ===== Definições de papéis (perfis) e permissões =====
+// Módulos disponíveis no sistema
 const MODULOS = [
-  "visao_geral", // painel executivo, aprovaÃ§Ãµes, travas e ritual semanal
+  "visao_geral", // painel executivo, aprovações, travas e ritual semanal
   "marketing",   // campanhas, redes sociais e eventos
-  "comercial",   // orÃ§amentos, clientes
-  "faturacao",   // faturaÃ§Ã£o
-  "tesouraria",  // tesouraria / contas bancÃ¡rias
-  "dividas",     // dÃ­vidas a receber de clientes
-  "producao",    // ordens de produÃ§Ã£o, processos
+  "comercial",   // orçamentos, clientes
+  "faturacao",   // facturação
+  "tesouraria",  // tesouraria / contas bancárias
+  "dividas",     // dívidas a receber de clientes
+  "producao",    // ordens de produção, processos
   "estoque",     // provisionamento / materiais
   "compras",     // compras / encomendas a fornecedores
-  "financeiro",  // anÃ¡lise financeira
+  "financeiro",  // análise financeira
   "patrimonio",  // bens e equipamentos
-  "maquinas",    // maquinÃ¡ria
+  "maquinas",    // maquinária
   "categorias",  // recursos / categorias
-  "relatorios",  // relatÃ³rios
-  "configuracao",// configuraÃ§Ãµes da organizaÃ§Ã£o
-  "utilizadores",// gestÃ£o de utilizadores e permissÃµes
+  "relatorios",  // relatórios
+  "configuracao",// configurações da organização
+  "utilizadores",// gestão de utilizadores e permissões
 ];
 
 const ACOES = ["ver", "criar", "editar", "eliminar", "aprovar", "rejeitar", "cancelar"];
@@ -30,12 +30,27 @@ function perfilAdmin() {
   return obj;
 }
 
-// Perfis predefinidos. Quando `permissoes` no utilizador Ã© null,
-// usa-se o perfil por defeito atravÃ©s destas definiÃ§Ãµes.
+// Constrói as permissões de um perfil: todos os módulos começam negados e
+// depois aplicam-se os acessos indicados no mapa.
+function perfilCom(acessos) {
+  const obj = {};
+  MODULOS.forEach((m) => {
+    obj[m] = {};
+    ACOES.forEach((a) => { obj[m][a] = false; });
+  });
+  Object.entries(acessos).forEach(([modulo, acoes]) => {
+    if (!obj[modulo]) return;
+    ACOES.forEach((a) => { obj[modulo][a] = acoes.includes(a); });
+  });
+  return obj;
+}
+
+// Perfis predefinidos. Quando `permissoes` no utilizador é null,
+// usa-se o perfil por defeito através destas definições.
 const PERFIS = {
   admin: { label: "Administrador", permissoes: perfilAdmin() },
   gestao: {
-    label: "GestÃ£o",
+    label: "Gestão",
     permissoes: {
       visao_geral: { ver: true, criar: true, editar: true, eliminar: true, aprovar: true, rejeitar: true, cancelar: true },
       marketing: { ver: true, criar: true, editar: true, eliminar: true, aprovar: true, rejeitar: true, cancelar: true },
@@ -56,59 +71,72 @@ const PERFIS = {
     },
   },
   producao: {
-    label: "ProduÃ§Ã£o",
-    permissoes: {
-      visao_geral: { ver: true, criar: true, editar: true, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      marketing: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      producao: { ver: true, criar: true, editar: true, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      comercial: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      maquinas: { ver: true, criar: false, editar: true, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      faturacao: { ver: false, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      tesouraria: { ver: false, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      dividas: { ver: false, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      estoque: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      compras: { ver: true, criar: true, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      financeiro: { ver: false, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      patrimonio: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      categorias: { ver: false, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      relatorios: { ver: false, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      configuracao: { ver: false, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      utilizadores: { ver: false, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-    },
+    label: "Produção",
+    permissoes: perfilCom({
+      visao_geral: ["ver", "criar", "editar"],
+      marketing: ["ver"],
+      producao: ["ver", "criar", "editar"],
+      comercial: ["ver"],
+      estoque: ["ver"],
+      compras: ["ver", "criar"],
+      patrimonio: ["ver"],
+      maquinas: ["ver", "editar"],
+    }),
+  },
+  marketing: {
+    label: "Técnico de Marketing",
+    permissoes: perfilCom({
+      visao_geral: ["ver"],
+      marketing: ["ver", "criar", "editar", "eliminar"],
+      comercial: ["ver"],
+      relatorios: ["ver"],
+    }),
+  },
+  financeiro: {
+    label: "Financeiro",
+    permissoes: perfilCom({
+      visao_geral: ["ver"],
+      comercial: ["ver"],
+      faturacao: ["ver", "criar", "editar", "aprovar", "cancelar"],
+      tesouraria: ["ver", "criar", "editar", "aprovar", "cancelar"],
+      dividas: ["ver", "criar", "editar"],
+      financeiro: ["ver", "criar", "editar", "aprovar"],
+      relatorios: ["ver"],
+    }),
   },
   leitura: {
     label: "Consulta",
-    permissoes: {
-      visao_geral: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      marketing: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      comercial: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      faturacao: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      tesouraria: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      dividas: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      producao: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      estoque: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      compras: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      financeiro: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      patrimonio: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      maquinas: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      categorias: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      relatorios: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      configuracao: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-      utilizadores: { ver: true, criar: false, editar: false, eliminar: false, aprovar: false, rejeitar: false, cancelar: false },
-    },
+    permissoes: perfilCom({
+      visao_geral: ["ver"],
+      marketing: ["ver"],
+      comercial: ["ver"],
+      faturacao: ["ver"],
+      tesouraria: ["ver"],
+      dividas: ["ver"],
+      producao: ["ver"],
+      estoque: ["ver"],
+      compras: ["ver"],
+      financeiro: ["ver"],
+      patrimonio: ["ver"],
+      maquinas: ["ver"],
+      categorias: ["ver"],
+      relatorios: ["ver"],
+      configuracao: ["ver"],
+      utilizadores: ["ver"],
+    }),
   },
 };
 
-// Resolve as permissÃµes efetivas de um utilizador.
+// Resolve as permissões efetivas de um utilizador.
 // Prioridade: campo `permissoes` (se definido) > perfil por defeito.
 function permissoesDoUsuario(usuario) {
   if (!usuario) return {};
   if (usuario.perfil === "admin") return perfilAdmin();
   const perfil = (PERFIS[usuario.perfil] || PERFIS.producao).permissoes;
   if (!usuario.permissoes) return perfil;
-  // Normaliza as permissÃµes personalizadas: preenche mÃ³dulos/aÃ§Ãµes em falta
+  // Normaliza as permissões personalizadas: preenche módulos/ações em falta
   // (dados antigos ou gravados incompletos) com os valores do perfil, para que
-  // uma permissÃ£o parcial nÃ£o bloqueie silenciosamente outros mÃ³dulos.
+  // uma permissão parcial não bloqueie silenciosamente outros módulos.
   const efetivas = {};
   let algumModuloVisivel = false;
   MODULOS.forEach((m) => {
@@ -119,12 +147,12 @@ function permissoesDoUsuario(usuario) {
     });
     if (efetivas[m].ver) algumModuloVisivel = true;
   });
-  // PermissÃµes personalizadas que nÃ£o dÃ£o acesso a nenhum mÃ³dulo (objeto vazio
-  // ou dados antigos gravados todos a false) sÃ£o ignoradas: volta ao perfil.
+  // Permissões personalizadas que não dão acesso a nenhum módulo (objeto vazio
+  // ou dados antigos gravados todos a false) são ignoradas: volta ao perfil.
   return algumModuloVisivel ? efetivas : perfil;
 }
 
-// Verifica se o utilizador tem uma aÃ§Ã£o num mÃ³dulo.
+// Verifica se o utilizador tem uma ação num módulo.
 function pode(usuario, modulo, acao) {
   if (!usuario) return false;
   if (usuario.perfil === "admin") return true;

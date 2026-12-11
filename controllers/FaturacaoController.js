@@ -89,7 +89,14 @@ async function registarEntradaTesouraria(req, fatura, valorPago, metodo, contaId
       conta_bancaria_id: contaValida ? contaValida.id : null,
       metodo_pagamento: metodo || fatura.metodo_pagamento || null,
       estado: "confirmado",
-      observacoes: "Entrada automática gerada pela liquidação da fatura",
+      observacoes: [
+        "Entrada automática gerada pela liquidação da fatura",
+        fatura.os_numero ? `OS nº ${fatura.os_numero}${fatura.os_data_emissao ? ` de ${fatura.os_data_emissao}` : ""}` : null,
+        fatura.recibo_numero ? `Recibo nº ${fatura.recibo_numero}${fatura.recibo_data_emissao ? ` de ${fatura.recibo_data_emissao}` : ""}` : null,
+        Number(fatura.imposto_valor) > 0
+          ? `Imposto retido ${Number(fatura.imposto_valor).toLocaleString("pt-AO")} Kz (entregue ao Estado)`
+          : null,
+      ].filter(Boolean).join(" · "),
     });
 
     if (contaValida) {
@@ -594,6 +601,11 @@ exports.marcarPaga = async (req, res) => {
     }
     const body = req.body || {};
     const total = parseFloat(fatura.total || fatura.valor) || 0;
+    // Ordem de Saque: nº/emissão da OS, recibo de pagamento e imposto retido
+    // para o Estado. O imposto sai do valor que entra na conta bancária.
+    const osNumero = body.os_numero ? String(body.os_numero).trim().slice(0, 60) : "";
+    const reciboNumero = body.recibo_numero ? String(body.recibo_numero).trim().slice(0, 60) : "";
+    const impostoValor = Math.max(0, parseFloat(body.imposto_valor) || 0);
     const dataPagamento = body.data_pagamento || new Date().toISOString().split("T")[0];
     const aplicarDesconto = body.aplicar_desconto === true || body.aplicar_desconto === "true";
     const desconto = aplicarDesconto
@@ -613,13 +625,20 @@ exports.marcarPaga = async (req, res) => {
       metodo_pagamento: body.metodo || body.metodo_pagamento || fatura.metodo_pagamento,
       data_pagamento: dataPagamento,
       conta_bancaria_id: body.conta_bancaria_id || body.conta || fatura.conta_bancaria_id,
+      os_numero: osNumero || fatura.os_numero,
+      os_data_emissao: body.os_data_emissao || fatura.os_data_emissao,
+      recibo_numero: reciboNumero || fatura.recibo_numero,
+      recibo_data_emissao: body.recibo_data_emissao || fatura.recibo_data_emissao,
+      imposto_valor: liquidada ? Math.min(impostoValor, totalEfetivo) : Number(fatura.imposto_valor) || 0,
       observacoes: `${fatura.observacoes || ""}${notaDesconto}` || null,
     });
     if (liquidada) {
+      // O imposto retido (Ordem de Saque) não entra na conta: só o líquido.
+      const valorEntrada = Math.max(0, Number((valorPago - Math.min(impostoValor, valorPago)).toFixed(2)));
       await registarEntradaTesouraria(
         req,
         { ...fatura.toJSON(), data_pagamento: dataPagamento },
-        valorPago,
+        valorEntrada,
         body.metodo || body.metodo_pagamento || fatura.metodo_pagamento,
         body.conta_bancaria_id || body.conta || fatura.conta_bancaria_id
       );

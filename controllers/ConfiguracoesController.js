@@ -292,7 +292,7 @@ exports.alterarEmail = async (req, res) => {
 
 exports.alterarSenha = async (req, res) => {
   try {
-    const { senha_atual, nova_senha } = req.body;
+    const { senha_atual, nova_senha, confirmar_senha } = req.body;
     const bcrypt = require("bcryptjs");
     const user = await Usuario.findByPk(req.usuario.id);
     if (!user) return res.status(404).json({ erro: "Utilizador não encontrado" });
@@ -300,6 +300,9 @@ exports.alterarSenha = async (req, res) => {
     if (!valida) return res.status(400).json({ erro: "Senha atual incorreta" });
     if (!nova_senha || String(nova_senha).length < 8) {
       return res.status(422).json({ erro: "A nova senha deve ter pelo menos 8 caracteres" });
+    }
+    if (confirmar_senha !== undefined && String(confirmar_senha) !== String(nova_senha)) {
+      return res.status(422).json({ erro: "A confirmação da senha não coincide" });
     }
     const hash = await bcrypt.hash(nova_senha, 10);
     await user.update({

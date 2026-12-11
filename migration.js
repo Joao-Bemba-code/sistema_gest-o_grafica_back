@@ -429,6 +429,13 @@ async function aplicarMigracoesMysql(sequelize) {
   // Conta bancÃ¡ria associada Ã  fatura (onde o pagamento foi recebido).
   await adicionar("faturacao", "conta_bancaria_id", "INT NULL");
 
+  // Recebimento por Ordem de Saque: OS, recibo de pagamento e imposto retido.
+  await adicionar("faturacao", "os_numero", "VARCHAR(60) NULL");
+  await adicionar("faturacao", "os_data_emissao", "DATE NULL");
+  await adicionar("faturacao", "recibo_numero", "VARCHAR(60) NULL");
+  await adicionar("faturacao", "recibo_data_emissao", "DATE NULL");
+  await adicionar("faturacao", "imposto_valor", "DECIMAL(12,2) NULL DEFAULT 0");
+
   // Fatura nasce "em_analise" no Comercial e Ã© validada na Tesouraria:
   // registo de quem aprovou/validou e datas correspondentes.
   await adicionar("faturacao", "aprovado_por", "VARCHAR(200) NULL");

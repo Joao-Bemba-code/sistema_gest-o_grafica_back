@@ -38,6 +38,13 @@ const Faturacao = sequelize.define("faturacao", {
   motivo_anulacao: { type: DataTypes.TEXT },
   metodo_pagamento: { type: DataTypes.STRING(50) },
   conta_bancaria_id: { type: DataTypes.INTEGER },
+  // Recebimento por Ordem de Saque: número e emissão da OS, recibo de
+  // pagamento e imposto retido para o Estado, descontado ao valor recebido.
+  os_numero: { type: DataTypes.STRING(60) },
+  os_data_emissao: { type: DataTypes.DATEONLY },
+  recibo_numero: { type: DataTypes.STRING(60) },
+  recibo_data_emissao: { type: DataTypes.DATEONLY },
+  imposto_valor: { type: DataTypes.DECIMAL(12, 2), defaultValue: 0 },
   observacoes: { type: DataTypes.TEXT },
   usuario_id: { type: DataTypes.INTEGER },
   agt_document_no: { type: DataTypes.STRING(60) },
