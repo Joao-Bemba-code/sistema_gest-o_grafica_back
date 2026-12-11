@@ -82,8 +82,10 @@ exports.listar = async (req, res) => {
     }
     const clientes = await Cliente.findAll({ where, order: [["nome", "ASC"], ["id", "ASC"]] });
     const serializados = clientes.map(serializar);
-    const vistos = new Set();
-    const unicos = [];
+    // Um cadastro repetido não pode esconder o mais recente: quando o utilizador
+    // volta a gravar o fornecedor (por exemplo para mudar o âmbito), a lista tem
+    // de mostrar a versão nova e não a antiga.
+    const porChave = new Map();
     for (const c of serializados) {
       if (c.deleted === 1 || c.deletedAt) continue;
       const emp = (c.empresa || "").trim().toLowerCase();
@@ -91,11 +93,15 @@ exports.listar = async (req, res) => {
       // A chave é o NOME do cliente (não o NIF nem a empresa): registos com o
       // mesmo nome são o mesmo cliente repetido, e clientes diferentes que
       // partilham o mesmo NIF/empresa não podem ser escondidos da lista.
-      const chave = nom ? `n:${nom}` : emp ? `e:${emp}` : `id:${c.id}`;
-      if (vistos.has(chave)) continue;
-      vistos.add(chave);
-      unicos.push(c);
+      // Clientes e fornecedores com o mesmo nome são cadastros diferentes.
+      const base = nom ? `n:${nom}` : emp ? `e:${emp}` : `id:${c.id}`;
+      const chave = `${c.tipo || "cliente"}|${base}`;
+      const atual = porChave.get(chave);
+      if (!atual || Number(c.id) > Number(atual.id)) porChave.set(chave, c);
     }
+    const unicos = [...porChave.values()].sort((a, b) =>
+      String(a.nome || "").localeCompare(String(b.nome || ""), "pt")
+    );
     return res.json(unicos);
   } catch (e) {
     return res.status(500).json({ erro: "Erro ao listar clientes" });
