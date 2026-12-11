@@ -35,6 +35,9 @@ const HOST = process.env.HOST || "0.0.0.0";
   await inicializarSincronizacao();
   const { iniciarPollingAGT } = require("./services/agtPolling");
   iniciarPollingAGT();
+  // Avisa a chegada prevista das encomendas de importação.
+  const { iniciarAlertasImportacao } = require("./services/alertasImportacao");
+  iniciarAlertasImportacao();
   const servidor = app.listen(PORTA, HOST, () => {
     logger.info(`Servidor rodando em http://${HOST}:${PORTA}`, {
       ambiente: process.env.NODE_ENV || "development",

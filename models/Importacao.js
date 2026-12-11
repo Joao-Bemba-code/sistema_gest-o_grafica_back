@@ -17,11 +17,23 @@ const Importacao = sequelize.define("importacao", {
   // encomendada -> em_transito -> em_desalfandegamento -> desalfandegado -> concluida
   estado: { type: DataTypes.STRING(30), defaultValue: "encomendada" },
   fatura_proforma: { type: DataTypes.STRING(100) },
+  // Numero da Commercial Invoice quando difere da fatura proforma.
+  fatura_comercial: { type: DataTypes.STRING(100) },
   incoterm: { type: DataTypes.STRING(50) },
+  // Embarque: BL/AWB e, no transporte maritimo, o CNCA.
   bl_awb: { type: DataTypes.STRING(100) },
+  cnca: { type: DataTypes.STRING(100) },
+  data_envio: { type: DataTypes.DATEONLY },
+  // Frete e seguro na moeda do processo (so entram no CIF quando o Incoterm e FOB).
+  frete: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
+  seguro: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
+  // Valor da mercadoria (fatura proforma). O CIF e calculado a partir dele.
+  valor_mercadoria_moeda: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   du_numero: { type: DataTypes.STRING(100) },
   moeda: { type: DataTypes.STRING(10), defaultValue: "EUR" },
+  // Taxa de cambio do BNA usada no processo.
   cambio: { type: DataTypes.DECIMAL(12, 4), defaultValue: 1 },
+  data_cambio_bna: { type: DataTypes.DATEONLY },
   valor_cif_moeda: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   valor_cif_kz: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   direitos_aduaneiros: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
@@ -32,6 +44,11 @@ const Importacao = sequelize.define("importacao", {
   honorarios_despachante: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   armazenagem_transporte: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   custo_total: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
+  // Data prevista de chegada da encomenda. O sistema avisa quando a data se
+  // aproxima (um dia antes), no proprio dia e em atraso.
+  data_prevista_chegada: { type: DataTypes.DATEONLY },
+  // Data prevista para a qual o alerta de chegada ja foi enviado (evita repetir).
+  alerta_chegada_em: { type: DataTypes.DATEONLY },
   // 1. Manifesto e chegada da carga.
   manifesto_numero: { type: DataTypes.STRING(100) },
   data_chegada: { type: DataTypes.DATEONLY },
@@ -55,6 +72,24 @@ const Importacao = sequelize.define("importacao", {
   taxas_terminal: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   nota_saida: { type: DataTypes.STRING(100) },
   data_saida: { type: DataTypes.DATEONLY },
+  // Conclusão: confirmação da receção física no armazém.
+  rececao_confirmada: { type: DataTypes.BOOLEAN, defaultValue: false },
+  data_rececao_fisica: { type: DataTypes.DATEONLY },
+  recebido_por: { type: DataTypes.STRING(150) },
+  armazem_entrada: { type: DataTypes.STRING(150) },
+  // Conferencia de quantidades: por item e resultado da rececao.
+  // [{ pedido_item_id, material_nome, quantidade_encomendada, quantidade_recebida }]
+  conferencia_itens: { type: DataTypes.JSON },
+  // pendente, conforme ou com_divergencia.
+  estado_conferencia: { type: DataTypes.STRING(20), defaultValue: "pendente" },
+  motivo_divergencia: { type: DataTypes.TEXT },
+  // Registo do fecho: antes/depois do stock e rastreabilidade.
+  // [{ material_id, material_nome, quantidade_anterior, custo_medio_anterior,
+  //    quantidade_entrada, custo_unit_desembarcado, quantidade_nova, custo_medio_novo }]
+  resumo_fecho: { type: DataTypes.JSON },
+  documento_entrada: { type: DataTypes.STRING(50) },
+  fechado_em: { type: DataTypes.DATE },
+  fechado_por: { type: DataTypes.STRING(150) },
   // Marca que a entrada no stock já foi lançada (evita lançar duas vezes).
   estoque_lancado: { type: DataTypes.BOOLEAN, defaultValue: false },
   // { fatura_comercial_packing, certificado_origem, bl_original,

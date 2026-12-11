@@ -92,6 +92,9 @@ async function aplicarMigracoesMysql(sequelize) {
   // Honorarios do despachante repartidos: reembolsos e honorarios do servico.
   await adicionar("importacoes", "despesas_aduancias", "DECIMAL(14,2) NOT NULL DEFAULT 0");
   // Desalfandegamento: manifesto, DU/ASYCUDA, encargos, canal, libertação e saída.
+  // Data prevista de chegada da encomenda e controlo do alerta enviado.
+  await adicionar("importacoes", "data_prevista_chegada", "DATE NULL");
+  await adicionar("importacoes", "alerta_chegada_em", "DATE NULL");
   await adicionar("importacoes", "manifesto_numero", "VARCHAR(100) NULL");
   await adicionar("importacoes", "data_chegada", "DATE NULL");
   await adicionar("importacoes", "terminal", "VARCHAR(150) NULL");
@@ -110,6 +113,30 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("importacoes", "nota_saida", "VARCHAR(100) NULL");
   await adicionar("importacoes", "data_saida", "DATE NULL");
   await adicionar("importacoes", "estoque_lancado", "TINYINT(1) NOT NULL DEFAULT 0");
+  // Encomenda: Commercial Invoice, valor da mercadoria e incoterm.
+  await adicionar("importacoes", "fatura_comercial", "VARCHAR(100) NULL");
+  await adicionar("importacoes", "valor_mercadoria_moeda", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  // Em transito: CNCA, frete, seguro e data de envio.
+  await adicionar("importacoes", "cnca", "VARCHAR(100) NULL");
+  await adicionar("importacoes", "frete", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "seguro", "DECIMAL(14,2) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "data_envio", "DATE NULL");
+  // Desalfandegamento: data da taxa de cambio do BNA.
+  await adicionar("importacoes", "data_cambio_bna", "DATE NULL");
+  // Conclusao: confirmacao da rececao fisica no armazem.
+  await adicionar("importacoes", "rececao_confirmada", "TINYINT(1) NOT NULL DEFAULT 0");
+  await adicionar("importacoes", "data_rececao_fisica", "DATE NULL");
+  await adicionar("importacoes", "recebido_por", "VARCHAR(150) NULL");
+  await adicionar("importacoes", "armazem_entrada", "VARCHAR(150) NULL");
+  // Conferencia de quantidades e divergencias na recepcao.
+  await adicionar("importacoes", "conferencia_itens", "JSON NULL");
+  await adicionar("importacoes", "estado_conferencia", "VARCHAR(20) NOT NULL DEFAULT 'pendente'");
+  await adicionar("importacoes", "motivo_divergencia", "TEXT NULL");
+  // Registo do fecho (stock antes/depois) e rastreabilidade.
+  await adicionar("importacoes", "resumo_fecho", "JSON NULL");
+  await adicionar("importacoes", "documento_entrada", "VARCHAR(50) NULL");
+  await adicionar("importacoes", "fechado_em", "DATETIME NULL");
+  await adicionar("importacoes", "fechado_por", "VARCHAR(150) NULL");
   // Estados novos do processo: o antigo 'recebido' passa a 'concluida'.
   await sequelize.query(
     "UPDATE `importacoes` SET `estado` = 'concluida' WHERE `estado` = 'recebido'"

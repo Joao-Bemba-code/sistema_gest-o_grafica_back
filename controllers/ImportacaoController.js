@@ -24,6 +24,19 @@ function arred(n) {
   return Number(Number(n || 0).toFixed(2));
 }
 
+// Quantidades conferidas na receção, por item da encomenda.
+function normalizarConferencia(v) {
+  if (!Array.isArray(v)) return null;
+  return v
+    .map((c) => ({
+      pedido_item_id: Number(c.pedido_item_id) || null,
+      material_nome: String(c.material_nome || "").slice(0, 200),
+      quantidade_encomendada: arred(parseNum(c.quantidade_encomendada)),
+      quantidade_recebida: arred(parseNum(c.quantidade_recebida)),
+    }))
+    .filter((c) => c.pedido_item_id);
+}
+
 function normalizarDocumentos(v) {
   const entrada = v && typeof v === "object" ? v : {};
   const saida = {};
@@ -36,10 +49,21 @@ function normalizarDocumentos(v) {
 // Custo nacionalizado (landed cost): valor CIF em Kz + encargos da AGT
 // (direitos, emolumentos, IVA de importação, impostos especiais) +
 // despachante + armazenagem/transporte + taxas de terminal.
+// Com Incoterm FOB, o frete e o seguro ainda não estão na fatura: somam-se
+// ao valor da mercadoria para obter o CIF. Com CIF, já estão incluídos.
 function calcularCustos(dados) {
   const moeda = MOEDAS.includes(dados.moeda) ? dados.moeda : "EUR";
   const cambio = parseNum(dados.cambio) > 0 ? parseNum(dados.cambio) : 1;
-  const valorMoeda = parseNum(dados.valor_cif_moeda);
+  const incoterm = String(dados.incoterm || "").trim().toUpperCase();
+  const fob = incoterm.startsWith("FOB");
+  const mercadoria = arred(parseNum(
+    dados.valor_mercadoria_moeda !== undefined && dados.valor_mercadoria_moeda !== null && dados.valor_mercadoria_moeda !== ""
+      ? dados.valor_mercadoria_moeda
+      : dados.valor_cif_moeda
+  ));
+  const frete = arred(parseNum(dados.frete));
+  const seguro = arred(parseNum(dados.seguro));
+  const valorMoeda = arred(fob ? mercadoria + frete + seguro : mercadoria);
   const valorKz = arred(valorMoeda * cambio);
   const direitos = arred(parseNum(dados.direitos_aduaneiros));
   const emolumentos = arred(parseNum(dados.emolumentos));
@@ -53,6 +77,10 @@ function calcularCustos(dados) {
   return {
     moeda,
     cambio,
+    incoterm: incoterm || null,
+    valor_mercadoria_moeda: mercadoria,
+    frete,
+    seguro,
     valor_cif_moeda: arred(valorMoeda),
     valor_cif_kz: valorKz,
     direitos_aduaneiros: direitos,
@@ -80,6 +108,40 @@ function etapas(i) {
   ];
 }
 
+// Itens da encomenda ligada: são os itens da fatura proforma.
+function serializarItens(pedido) {
+  return (pedido?.pedido_items || []).map((it) => ({
+    id: it.id,
+    material_codigo: it.material_codigo || "",
+    material_nome: it.material_nome || "",
+    unidade: it.unidade || "un",
+    quantidade: Number(it.quantidade) || 0,
+    preco_unit: Number(it.preco_unit) || 0,
+    total: Number(it.total) || 0,
+  }));
+}
+
+// Prévia do Landed Cost: mostra de onde vem o custo nacionalizado.
+function previaLandedCost(i) {
+  const cambio = Number(i.cambio) || 1;
+  return {
+    cambio,
+    frete_kz: arred(parseNum(i.frete) * cambio),
+    seguro_kz: arred(parseNum(i.seguro) * cambio),
+    cif_kz: Number(i.valor_cif_kz) || 0,
+    direitos_aduaneiros: Number(i.direitos_aduaneiros) || 0,
+    emolumentos: Number(i.emolumentos) || 0,
+    iva_importacao: Number(i.iva_importacao) || 0,
+    impostos_especiais: Number(i.impostos_especiais) || 0,
+    total_encargos: Number(i.total_encargos) || 0,
+    despesas_aduancias: Number(i.despesas_aduancias) || 0,
+    honorarios_despachante: Number(i.honorarios_despachante) || 0,
+    armazenagem_transporte: Number(i.armazenagem_transporte) || 0,
+    taxas_terminal: Number(i.taxas_terminal) || 0,
+    total: Number(i.custo_total) || 0,
+  };
+}
+
 function serializar(i) {
   const listaEtapas = etapas(i);
   return {
@@ -93,12 +155,21 @@ function serializar(i) {
     transitario: i.transitario || "",
     estado: i.estado,
     fatura_proforma: i.fatura_proforma || "",
+    fatura_comercial: i.fatura_comercial || "",
     incoterm: i.incoterm || "",
     bl_awb: i.bl_awb || "",
+    cnca: i.cnca || "",
+    data_envio: i.data_envio || null,
+    frete: Number(i.frete) || 0,
+    seguro: Number(i.seguro) || 0,
+    valor_mercadoria_moeda: Number(i.valor_mercadoria_moeda) || 0,
+    data_cambio_bna: i.data_cambio_bna || null,
+    itens: serializarItens(i.pedido),
     du_numero: i.du_numero || "",
     du_registado_em: i.du_registado_em || null,
     referencia_rupe: i.referencia_rupe || "",
     manifesto_numero: i.manifesto_numero || "",
+    data_prevista_chegada: i.data_prevista_chegada ? String(i.data_prevista_chegada).slice(0, 10) : null,
     data_chegada: i.data_chegada || null,
     terminal: i.terminal || "",
     moeda: i.moeda || "EUR",
@@ -124,6 +195,18 @@ function serializar(i) {
     nota_saida: i.nota_saida || "",
     data_saida: i.data_saida || null,
     custo_total: Number(i.custo_total) || 0,
+    landed_cost: previaLandedCost(i),
+    rececao_confirmada: !!i.rececao_confirmada,
+    data_rececao_fisica: i.data_rececao_fisica || null,
+    recebido_por: i.recebido_por || "",
+    armazem_entrada: i.armazem_entrada || "",
+    conferencia_itens: Array.isArray(i.conferencia_itens) ? i.conferencia_itens : [],
+    estado_conferencia: i.estado_conferencia || "pendente",
+    motivo_divergencia: i.motivo_divergencia || "",
+    resumo_fecho: Array.isArray(i.resumo_fecho) ? i.resumo_fecho : [],
+    documento_entrada: i.documento_entrada || "",
+    fechado_em: i.fechado_em || null,
+    fechado_por: i.fechado_por || "",
     estoque_lancado: !!i.estoque_lancado,
     etapas: listaEtapas,
     etapas_feitas: listaEtapas.filter((e) => e.feito).length,
@@ -194,6 +277,17 @@ function dataValida(v) {
 // Regras de passagem de estado. Devolve null quando está tudo certo.
 function validarEstado(estadoFinal, atual) {
   if (atual.estado === "cancelado") return "O processo está cancelado e não pode avançar.";
+  // Embarque: sem BL ou AWB o processo não avança para trânsito.
+  const comEmbarque = ["em_transito", "em_desalfandegamento", "desalfandegado", "concluida"];
+  if (comEmbarque.includes(estadoFinal) && !atual.bl_awb) {
+    return "Indique o BL ou AWB do embarque antes de avançar o processo.";
+  }
+  if (["em_desalfandegamento", "desalfandegado", "concluida"].includes(estadoFinal)) {
+    if (!(Number(atual.cambio) > 0)) return "Indique a taxa de câmbio do BNA (maior que zero).";
+    if (!(Number(atual.valor_mercadoria_moeda) > 0 || Number(atual.valor_cif_moeda) > 0)) {
+      return "Indique o valor da mercadoria da fatura proforma.";
+    }
+  }
   if (estadoFinal === "desalfandegado" || estadoFinal === "concluida") {
     if (!atual.du_numero) return "Indique o número do DU antes de marcar como desalfandegado.";
     if (!atual.encargos_pagos) return "Confirme o pagamento dos encargos aduaneiros antes de marcar como desalfandegado.";
@@ -205,13 +299,21 @@ function validarEstado(estadoFinal, atual) {
   if (estadoFinal === "concluida") {
     if (atual.estado !== "desalfandegado") return "Só pode concluir um processo já desalfandegado.";
     if (!atual.data_saida) return "Indique a data de saída da carga do terminal.";
+    if (!atual.rececao_confirmada) return "Confirme a receção física no armazém antes de concluir.";
+    if (!atual.data_rececao_fisica) return "Indique a data da receção física no armazém.";
+    if (!["conforme", "com_divergencia"].includes(atual.estado_conferencia)) {
+      return "Indique o estado da conferência de quantidades (conforme ou com divergência).";
+    }
+    if (atual.estado_conferencia === "com_divergencia" && !String(atual.motivo_divergencia || "").trim()) {
+      return "Indique o motivo ou o tratamento da divergência de quantidades.";
+    }
   }
   return null;
 }
 
 // Lança a entrada no stock: soma as quantidades da encomenda, atualiza o custo
 // médio ponderado com o custo nacionalizado repartido pelos itens e fecha a OC.
-async function lancarEntradaStock(item, usuario_id) {
+async function lancarEntradaStock(item, usuario_id, usuario_nome) {
   const t = await sequelize.transaction();
   try {
     const pedido = await Pedido.findOne({
@@ -224,21 +326,40 @@ async function lancarEntradaStock(item, usuario_id) {
       erro.status = 422;
       throw erro;
     }
-    const itens = (pedido.pedido_items || []).filter((i) => Number(i.quantidade) > 0);
+    // Quantidades recebidas na conferência (sem conferência, entra o encomendado).
+    const conferencia = Array.isArray(item.conferencia_itens) ? item.conferencia_itens : [];
+    const recebidas = new Map();
+    conferencia.forEach((c) => recebidas.set(Number(c.pedido_item_id), parseNum(c.quantidade_recebida)));
+    const itens = (pedido.pedido_items || [])
+      .filter((i) => Number(i.quantidade) > 0)
+      .map((i) => ({
+        item: i,
+        qtd: conferencia.length && recebidas.has(Number(i.id))
+          ? recebidas.get(Number(i.id))
+          : Number(i.quantidade),
+      }));
     if (!itens.length) {
       const erro = new Error("A encomenda não tem itens para entrar no stock.");
       erro.status = 422;
       throw erro;
     }
-    const totalQtd = itens.reduce((s, i) => s + Number(i.quantidade), 0);
+    const totalQtd = itens.reduce((s, x) => s + x.qtd, 0);
+    if (!(totalQtd > 0)) {
+      const erro = new Error("A conferência não tem quantidades recebidas. Indique a quantidade que chegou.");
+      erro.status = 422;
+      throw erro;
+    }
     const custoTotal = Number(item.custo_total) || 0;
+    // Custo unitário desembarcado: custo nacionalizado repartido pelas unidades recebidas.
+    const custoUnit = custoTotal / totalQtd;
+    const documentoEntrada = `ENT-${item.numero}`;
+    const resumo = [];
+    const agora = new Date();
 
-    for (const i of itens) {
-      const qtd = Number(i.quantidade);
-      const custoItem = totalQtd > 0 ? (custoTotal * qtd) / totalQtd : 0;
-      const custoUnit = qtd > 0 ? custoItem / qtd : 0;
+    for (const { item: i, qtd } of itens) {
+      const custoItem = custoUnit * qtd;
       await i.update(
-        { quantidade_recebida: qtd, preco_unit: arred(custoUnit), total: arred(custoItem) },
+        { quantidade_recebida: arred(qtd), preco_unit: arred(custoUnit), total: arred(custoItem) },
         { transaction: t }
       );
       const material = i.material_id
@@ -264,16 +385,26 @@ async function lancarEntradaStock(item, usuario_id) {
           organizacao_id: item.organizacao_id,
           material_id: material.id,
           tipo: "entrada",
-          quantidade: qtd,
+          quantidade: arred(qtd),
           referencia_tipo: "importacao",
           referencia_id: item.id,
-          motivo: `Entrada da importação ${item.numero}`,
-          observacoes: `Custo nacionalizado ${arred(custoUnit)} Kz/${material.unidade || "un"}`,
+          motivo: `Entrada da importação ${item.numero} (${documentoEntrada})`,
+          observacoes: `Custo desembarcado ${arred(custoUnit)} Kz/${material.unidade || "un"}`,
           fornecedor_nome: item.fornecedor_internacional,
           usuario_id: usuario_id || null,
         },
         { transaction: t }
       );
+      resumo.push({
+        material_id: material.id,
+        material_nome: material.nome || i.material_nome,
+        quantidade_anterior: arred(qtdAtual),
+        custo_medio_anterior: arred(custoAtual),
+        quantidade_entrada: arred(qtd),
+        custo_unit_desembarcado: arred(custoUnit),
+        quantidade_nova: arred(qtdAtual + qtd),
+        custo_medio_novo: arred(novoCusto),
+      });
     }
 
     await pedido.update(
@@ -281,7 +412,14 @@ async function lancarEntradaStock(item, usuario_id) {
       { transaction: t }
     );
     await item.update(
-      { estoque_lancado: true, data_saida: item.data_saida || new Date().toISOString().slice(0, 10) },
+      {
+        estoque_lancado: true,
+        data_saida: item.data_saida || agora.toISOString().slice(0, 10),
+        documento_entrada: documentoEntrada,
+        fechado_em: agora,
+        fechado_por: usuario_nome || null,
+        resumo_fecho: resumo,
+      },
       { transaction: t }
     );
     await t.commit();
@@ -298,7 +436,12 @@ exports.listar = async (req, res) => {
     const lista = await Importacao.findAll({
       where,
       include: [
-        { model: Pedido, attributes: ["id", "numero", "fornecedor_nome", "total"], required: false },
+        {
+          model: Pedido,
+          attributes: ["id", "numero", "fornecedor_nome", "total"],
+          required: false,
+          include: [{ model: PedidoItem, required: false }],
+        },
         { model: Cliente, as: "fornecedor", attributes: ["id", "nome", "ambito", "pais"], required: false },
       ],
       order: [["createdAt", "DESC"]],
@@ -315,7 +458,12 @@ exports.buscar = async (req, res) => {
     const item = await Importacao.findOne({
       where: { id: req.params.id, organizacao_id: req.organizacao_id },
       include: [
-        { model: Pedido, attributes: ["id", "numero", "fornecedor_nome", "total"], required: false },
+        {
+          model: Pedido,
+          attributes: ["id", "numero", "fornecedor_nome", "total"],
+          required: false,
+          include: [{ model: PedidoItem, required: false }],
+        },
         { model: Cliente, as: "fornecedor", attributes: ["id", "nome", "ambito", "pais"], required: false },
       ],
     });
@@ -351,12 +499,17 @@ exports.criar = async (req, res) => {
       estado,
       // A fatura proforma usa sempre o número da encomenda ligada.
       fatura_proforma: oc.pedido.numero,
+      fatura_comercial: texto(b.fatura_comercial)?.slice(0, 100) || null,
       incoterm: texto(b.incoterm)?.slice(0, 50) || null,
       bl_awb: texto(b.bl_awb)?.slice(0, 100) || null,
+      cnca: texto(b.cnca)?.slice(0, 100) || null,
+      data_envio: dataValida(b.data_envio) ? b.data_envio : null,
+      data_cambio_bna: dataValida(b.data_cambio_bna) ? b.data_cambio_bna : null,
       du_numero: texto(b.du_numero)?.slice(0, 100) || null,
       ...custos,
       manifesto_numero: texto(b.manifesto_numero)?.slice(0, 100) || null,
       terminal: texto(b.terminal)?.slice(0, 150) || null,
+      data_prevista_chegada: dataValida(b.data_prevista_chegada) ? b.data_prevista_chegada : null,
       data_chegada: dataValida(b.data_chegada) ? b.data_chegada : null,
       du_registado_em: dataValida(b.du_registado_em) ? b.du_registado_em : null,
       referencia_rupe: texto(b.referencia_rupe)?.slice(0, 100) || null,
@@ -367,16 +520,38 @@ exports.criar = async (req, res) => {
       data_desalfandegamento: dataValida(b.data_desalfandegamento) ? b.data_desalfandegamento : null,
       nota_saida: texto(b.nota_saida)?.slice(0, 100) || null,
       data_saida: dataValida(b.data_saida) ? b.data_saida : null,
+      rececao_confirmada: !!b.rececao_confirmada,
+      data_rececao_fisica: dataValida(b.data_rececao_fisica) ? b.data_rececao_fisica : null,
+      recebido_por: texto(b.recebido_por)?.slice(0, 150) || null,
+      armazem_entrada: texto(b.armazem_entrada)?.slice(0, 150) || null,
+      conferencia_itens: normalizarConferencia(b.conferencia_itens),
+      estado_conferencia: ["conforme", "com_divergencia"].includes(b.estado_conferencia) ? b.estado_conferencia : "pendente",
+      motivo_divergencia: texto(b.motivo_divergencia),
       documentos: normalizarDocumentos(b.documentos),
       observacoes: b.observacoes || null,
       data_processo: dataValida(b.data_processo) ? b.data_processo : new Date().toISOString().slice(0, 10),
       usuario_id: req.usuario.id,
     });
 
+    // Um processo criado já como concluído lança logo a entrada no stock.
+    if (estado === "concluida") {
+      try {
+        await lancarEntradaStock(item, req.usuario.id, req.usuario.nome || req.usuario.email || String(req.usuario.id));
+      } catch (e) {
+        await item.destroy();
+        return res.status(e.status || 500).json({ erro: e.message || "Erro ao lançar a entrada no stock" });
+      }
+    }
+
     const completo = await Importacao.findOne({
       where: { id: item.id },
       include: [
-        { model: Pedido, attributes: ["id", "numero", "fornecedor_nome", "total"], required: false },
+        {
+          model: Pedido,
+          attributes: ["id", "numero", "fornecedor_nome", "total"],
+          required: false,
+          include: [{ model: PedidoItem, required: false }],
+        },
         { model: Cliente, as: "fornecedor", attributes: ["id", "nome", "ambito", "pais"], required: false },
       ],
     });
@@ -393,6 +568,16 @@ exports.atualizar = async (req, res) => {
       where: { id: req.params.id, organizacao_id: req.organizacao_id },
     });
     if (!item) return res.status(404).json({ erro: "Processo de importação não encontrado" });
+
+    // Depois de lançar a entrada no stock, as edições ficam bloqueadas.
+    if (item.estoque_lancado) {
+      const enviados = Object.keys(req.body || {}).filter((k) => req.body[k] !== undefined);
+      if (enviados.some((k) => k !== "observacoes")) {
+        return res.status(422).json({
+          erro: "Este processo já lançou a entrada no stock. As edições estão bloqueadas; só pode alterar as observações.",
+        });
+      }
+    }
 
     const b = req.body || {};
     const dados = {};
@@ -416,22 +601,31 @@ exports.atualizar = async (req, res) => {
       if (!ESTADOS.includes(b.estado)) return res.status(422).json({ erro: "Estado inválido" });
       dados.estado = b.estado;
     }
-    ["transitario", "incoterm", "bl_awb", "du_numero"].forEach((k) => {
+    ["transitario", "incoterm", "bl_awb", "du_numero", "fatura_comercial", "cnca"].forEach((k) => {
       if (b[k] !== undefined) {
         const limite = k === "transitario" ? 200 : k === "incoterm" ? 50 : 100;
         dados[k] = texto(b[k])?.slice(0, limite) || null;
       }
     });
-    ["manifesto_numero", "referencia_rupe", "nota_desalfandegamento", "nota_saida", "terminal"].forEach((k) => {
+    ["manifesto_numero", "referencia_rupe", "nota_desalfandegamento", "nota_saida", "terminal", "recebido_por", "armazem_entrada"].forEach((k) => {
       if (b[k] !== undefined) {
-        const limite = k === "terminal" ? 150 : 100;
+        const limite = ["terminal", "recebido_por", "armazem_entrada"].includes(k) ? 150 : 100;
         dados[k] = texto(b[k])?.slice(0, limite) || null;
       }
     });
-    ["data_chegada", "du_registado_em", "data_pagamento_encargos", "data_desalfandegamento", "data_saida"].forEach((k) => {
+    ["data_prevista_chegada", "data_chegada", "data_envio", "du_registado_em", "data_cambio_bna", "data_pagamento_encargos", "data_desalfandegamento", "data_saida", "data_rececao_fisica"].forEach((k) => {
       if (b[k] !== undefined) dados[k] = dataValida(b[k]) ? b[k] : null;
     });
     if (b.encargos_pagos !== undefined) dados.encargos_pagos = !!b.encargos_pagos;
+    if (b.rececao_confirmada !== undefined) dados.rececao_confirmada = !!b.rececao_confirmada;
+    if (b.conferencia_itens !== undefined) dados.conferencia_itens = normalizarConferencia(b.conferencia_itens);
+    if (b.estado_conferencia !== undefined) {
+      if (!["pendente", "conforme", "com_divergencia"].includes(b.estado_conferencia)) {
+        return res.status(422).json({ erro: "Estado da conferência inválido" });
+      }
+      dados.estado_conferencia = b.estado_conferencia;
+    }
+    if (b.motivo_divergencia !== undefined) dados.motivo_divergencia = b.motivo_divergencia || null;
     if (b.canal_conferencia !== undefined) {
       if (!CANAIS.includes(b.canal_conferencia)) return res.status(422).json({ erro: "Canal de conferência inválido" });
       dados.canal_conferencia = b.canal_conferencia;
@@ -441,16 +635,22 @@ exports.atualizar = async (req, res) => {
     if (b.documentos !== undefined) dados.documentos = normalizarDocumentos(b.documentos);
 
     const camposCusto = [
-      "moeda", "cambio", "valor_cif_moeda",
+      "moeda", "cambio", "valor_cif_moeda", "valor_mercadoria_moeda", "frete", "seguro", "incoterm",
       "direitos_aduaneiros", "emolumentos", "iva_importacao", "impostos_especiais",
       "despesas_aduancias", "honorarios_despachante", "armazenagem_transporte", "taxas_terminal",
     ];
     if (camposCusto.some((k) => b[k] !== undefined)) {
       const atual = (k) => (b[k] !== undefined ? b[k] : item[k]);
+      // Processos antigos só têm o CIF: usa-o como valor da mercadoria.
+      const mercadoria = parseNum(atual("valor_mercadoria_moeda")) || parseNum(atual("valor_cif_moeda"));
       Object.assign(dados, calcularCustos({
         moeda: atual("moeda"),
         cambio: atual("cambio"),
-        valor_cif_moeda: atual("valor_cif_moeda"),
+        incoterm: atual("incoterm"),
+        valor_mercadoria_moeda: mercadoria,
+        valor_cif_moeda: mercadoria,
+        frete: atual("frete"),
+        seguro: atual("seguro"),
         direitos_aduaneiros: atual("direitos_aduaneiros"),
         emolumentos: atual("emolumentos"),
         iva_importacao: atual("iva_importacao"),
@@ -474,7 +674,7 @@ exports.atualizar = async (req, res) => {
       // Grava os dados novos antes de lançar o stock (o lançamento usa o custo).
       if (Object.keys(dados).length) await item.update(dados);
       try {
-        await lancarEntradaStock(item, req.usuario.id);
+        await lancarEntradaStock(item, req.usuario.id, req.usuario.nome || req.usuario.email || String(req.usuario.id));
       } catch (e) {
         return res.status(e.status || 500).json({ erro: e.message || "Erro ao lançar a entrada no stock" });
       }
@@ -485,7 +685,12 @@ exports.atualizar = async (req, res) => {
     const completo = await Importacao.findOne({
       where: { id: item.id },
       include: [
-        { model: Pedido, attributes: ["id", "numero", "fornecedor_nome", "total"], required: false },
+        {
+          model: Pedido,
+          attributes: ["id", "numero", "fornecedor_nome", "total"],
+          required: false,
+          include: [{ model: PedidoItem, required: false }],
+        },
         { model: Cliente, as: "fornecedor", attributes: ["id", "nome", "ambito", "pais"], required: false },
       ],
     });
