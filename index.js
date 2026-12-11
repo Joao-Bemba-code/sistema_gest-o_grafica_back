@@ -35,11 +35,22 @@ const HOST = process.env.HOST || "0.0.0.0";
   await inicializarSincronizacao();
   const { iniciarPollingAGT } = require("./services/agtPolling");
   iniciarPollingAGT();
-  app.listen(PORTA, HOST, () => {
+  const servidor = app.listen(PORTA, HOST, () => {
     logger.info(`Servidor rodando em http://${HOST}:${PORTA}`, {
       ambiente: process.env.NODE_ENV || "development",
       commit: process.env.RENDER_GIT_COMMIT || undefined,
     });
+  });
+  // Porta ocupada nao pode ficar em silencio: diz o que se passa.
+  servidor.on("error", (e) => {
+    if (e && e.code === "EADDRINUSE") {
+      logger.error(
+        `Porta ${PORTA} ja esta em uso. Pare o outro processo ou defina outra PORT.`
+      );
+    } else {
+      logger.error("Erro ao abrir o servidor", { erro: e });
+    }
+    process.exit(1);
   });
 })().catch((e) => {
   logger.error("Erro ao arrancar o servidor", { erro: e });

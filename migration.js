@@ -756,6 +756,8 @@ async function aplicarMigracoesSql(sequelize) {
  */
 async function executarMigracoes(sequelize) {
   const usaMysql = sequelize.getDialect() === "mysql";
+  // Arranque silencioso confunde: avisar ja que a preparacao comecou.
+  console.log("MIGRACOES: a preparar a base de dados (pode demorar ~1 minuto)...");
 
   if (usaMysql) {
     try {
@@ -783,6 +785,7 @@ async function executarMigracoes(sequelize) {
     process.env.DB_SYNC_ALTER === "true" ||
     (process.env.DB_SYNC_ALTER !== "false" && process.env.NODE_ENV !== "production");
   try {
+    console.log(`MIGRACOES: a sincronizar tabelas (alter=${syncAlter})...`);
     await sequelize.sync(syncAlter ? { alter: true } : {});
     console.log(`Base de dados sincronizada (alter=${syncAlter})`);
   } catch (e) {
