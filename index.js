@@ -31,6 +31,10 @@ const HOST = process.env.HOST || "0.0.0.0";
   const { executarMigracoes } = require("./migration");
   await executarMigracoes(sequelize);
 
+  // Garante a conta inicial do painel de suporte (só cria se ainda não existir).
+  const { garantirContaSuporteInicial } = require("./services/bootstrapSuporte");
+  await garantirContaSuporteInicial();
+
   const { inicializarSincronizacao } = require("./services/sincronizacao");
   await inicializarSincronizacao();
   const { iniciarPollingAGT } = require("./services/agtPolling");
