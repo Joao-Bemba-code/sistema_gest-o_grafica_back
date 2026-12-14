@@ -1,5 +1,26 @@
 const sequelize = require("../config");
-const { Importacao, Pedido, PedidoItem, Cliente, Material, MovimentoEstoque } = require("../models");
+const { Importacao, ImportacaoDocumento, Pedido, PedidoItem, Cliente, Material, MovimentoEstoque } = require("../models");
+
+// Tipo devolvido ao browser derivado da extensão guardada, nunca do mimetype
+// enviado pelo cliente.
+const MIME_DOCUMENTO = {
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+};
+
+function mimeDoDocumento(nome) {
+  const ext = String(nome || "").toLowerCase().match(/\.[a-z0-9]+$/)?.[0] || "";
+  return MIME_DOCUMENTO[ext] || "application/octet-stream";
+}
+
+function serializarDocumento(doc) {
+  const obj = doc.toJSON ? doc.toJSON() : doc;
+  delete obj.conteudo;
+  return obj;
+}
 
 // Fluxo do processo: encomendada -> em_transito -> em_desalfandegamento ->
 // desalfandegado -> concluida. "cancelado" encerra o processo sem stock.
@@ -210,7 +231,16 @@ function serializar(i) {
     estoque_lancado: !!i.estoque_lancado,
     etapas: listaEtapas,
     etapas_feitas: listaEtapas.filter((e) => e.feito).length,
+    // Documentos antigos tinham caixas de verificação; ficam legíveis.
     documentos: normalizarDocumentos(i.documentos),
+    documentos_ficheiros: Array.isArray(i.documentos_ficheiros)
+      ? i.documentos_ficheiros.map((d) => ({
+          id: d.id,
+          tipo: d.tipo,
+          nome_original: d.nome_original,
+          criado_em: d.createdAt,
+        }))
+      : [],
     observacoes: i.observacoes || "",
     data_processo: i.data_processo || null,
     createdAt: i.createdAt,
@@ -297,7 +327,11 @@ function validarEstado(estadoFinal, atual) {
     }
   }
   if (estadoFinal === "concluida") {
-    if (atual.estado !== "desalfandegado") return "Só pode concluir um processo já desalfandegado.";
+    // Pode concluir já na fase de desalfandegamento, desde que os dados da
+    // libertação e da saída venham no mesmo pedido.
+    if (!["desalfandegado", "em_desalfandegamento"].includes(atual.estado)) {
+      return "Só pode concluir um processo já desalfandegado.";
+    }
     if (!atual.data_saida) return "Indique a data de saída da carga do terminal.";
     if (!atual.rececao_confirmada) return "Confirme a receção física no armazém antes de concluir.";
     if (!atual.data_rececao_fisica) return "Indique a data da receção física no armazém.";
@@ -407,8 +441,15 @@ async function lancarEntradaStock(item, usuario_id, usuario_nome) {
       });
     }
 
+    // A encomenda passa a recebida e entra na lista de Recepções com a data
+    // da receção física no armazém (ou a data do fecho, se não houver).
     await pedido.update(
-      { estado: "recebido", data_recebimento: new Date() },
+      {
+        estado: "recebido",
+        data_recebimento: item.data_rececao_fisica
+          ? new Date(`${String(item.data_rececao_fisica).slice(0, 10)}T12:00:00`)
+          : agora,
+      },
       { transaction: t }
     );
     await item.update(
@@ -443,6 +484,12 @@ exports.listar = async (req, res) => {
           include: [{ model: PedidoItem, required: false }],
         },
         { model: Cliente, as: "fornecedor", attributes: ["id", "nome", "ambito", "pais"], required: false },
+        {
+          model: ImportacaoDocumento,
+          as: "documentos_ficheiros",
+          attributes: ["id", "tipo", "nome_original", "createdAt"],
+          required: false,
+        },
       ],
       order: [["createdAt", "DESC"]],
     });
@@ -465,6 +512,12 @@ exports.buscar = async (req, res) => {
           include: [{ model: PedidoItem, required: false }],
         },
         { model: Cliente, as: "fornecedor", attributes: ["id", "nome", "ambito", "pais"], required: false },
+        {
+          model: ImportacaoDocumento,
+          as: "documentos_ficheiros",
+          attributes: ["id", "tipo", "nome_original", "createdAt"],
+          required: false,
+        },
       ],
     });
     if (!item) return res.status(404).json({ erro: "Processo de importação não encontrado" });
@@ -553,6 +606,12 @@ exports.criar = async (req, res) => {
           include: [{ model: PedidoItem, required: false }],
         },
         { model: Cliente, as: "fornecedor", attributes: ["id", "nome", "ambito", "pais"], required: false },
+        {
+          model: ImportacaoDocumento,
+          as: "documentos_ficheiros",
+          attributes: ["id", "tipo", "nome_original", "createdAt"],
+          required: false,
+        },
       ],
     });
     return res.status(201).json(serializar(completo));
@@ -692,6 +751,12 @@ exports.atualizar = async (req, res) => {
           include: [{ model: PedidoItem, required: false }],
         },
         { model: Cliente, as: "fornecedor", attributes: ["id", "nome", "ambito", "pais"], required: false },
+        {
+          model: ImportacaoDocumento,
+          as: "documentos_ficheiros",
+          attributes: ["id", "tipo", "nome_original", "createdAt"],
+          required: false,
+        },
       ],
     });
     return res.json(serializar(completo));
@@ -717,5 +782,105 @@ exports.remover = async (req, res) => {
   } catch (e) {
     console.error("Erro ao remover importação:", e);
     return res.status(500).json({ erro: "Erro ao remover processo de importação" });
+  }
+};
+
+exports.listarDocumentos = async (req, res) => {
+  try {
+    const item = await Importacao.findOne({
+      where: { id: req.params.id, organizacao_id: req.organizacao_id },
+    });
+    if (!item) return res.status(404).json({ erro: "Processo de importação não encontrado" });
+    const docs = await ImportacaoDocumento.findAll({
+      where: { importacao_id: item.id, organizacao_id: req.organizacao_id },
+      attributes: { exclude: ["conteudo"] },
+      order: [["id", "DESC"]],
+    });
+    return res.json(docs.map(serializarDocumento));
+  } catch (e) {
+    console.error("Erro ao listar documentos da importação:", e);
+    return res.status(500).json({ erro: "Erro ao listar os documentos" });
+  }
+};
+
+// Guarda o ficheiro no tipo indicado. Um novo envio substitui o anterior
+// do mesmo tipo, para o dossier ter sempre um documento por requisito.
+exports.anexarDocumento = async (req, res) => {
+  try {
+    const item = await Importacao.findOne({
+      where: { id: req.params.id, organizacao_id: req.organizacao_id },
+    });
+    if (!item) return res.status(404).json({ erro: "Processo de importação não encontrado" });
+
+    const tipo = String(req.body?.tipo || "").trim();
+    if (!DOCUMENTOS.includes(tipo)) {
+      return res.status(422).json({ erro: "Tipo de documento inválido" });
+    }
+    const ficheiro = (req.files || [])[0];
+    if (!ficheiro) return res.status(400).json({ erro: "Nenhum ficheiro recebido" });
+
+    await ImportacaoDocumento.destroy({
+      where: { importacao_id: item.id, organizacao_id: req.organizacao_id, tipo },
+    });
+    const doc = await ImportacaoDocumento.create({
+      organizacao_id: req.organizacao_id,
+      importacao_id: item.id,
+      tipo,
+      nome_original: ficheiro.originalname || "documento.pdf",
+      mime: ficheiro.mimetype || "",
+      tamanho: ficheiro.size || 0,
+      conteudo: ficheiro.buffer || null,
+      anexado_por: req.usuario?.nome || req.usuario?.email || "",
+    });
+    return res.status(201).json(serializarDocumento(doc));
+  } catch (e) {
+    console.error("Erro ao anexar documento da importação:", e);
+    return res.status(500).json({ erro: "Erro ao anexar o documento" });
+  }
+};
+
+async function documentoDaOrganizacao(docId, organizacaoId) {
+  const doc = await ImportacaoDocumento.findOne({
+    where: { id: docId, organizacao_id: organizacaoId },
+  });
+  if (!doc) return null;
+  const item = await Importacao.findOne({
+    where: { id: doc.importacao_id, organizacao_id: organizacaoId },
+  });
+  return item ? doc : null;
+}
+
+// Devolve o conteúdo do ficheiro guardado na base de dados.
+exports.abrirDocumento = async (req, res) => {
+  try {
+    const doc = await documentoDaOrganizacao(req.params.docId, req.organizacao_id);
+    if (!doc) return res.status(404).json({ erro: "Documento não encontrado" });
+    if (!doc.conteudo || !doc.conteudo.length) {
+      return res.status(410).json({ erro: "Ficheiro indisponível (não existe cópia guardada)" });
+    }
+    const nomeSeguro = String(doc.nome_original || "documento").replace(/[^\w.\- ]+/g, "_");
+    const mime = mimeDoDocumento(nomeSeguro);
+    res.setHeader("Content-Type", mime);
+    res.setHeader("Content-Length", doc.conteudo.length);
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const disposicao = mime === "application/octet-stream" ? "attachment" : "inline";
+    res.setHeader("Content-Disposition", `${disposicao}; filename*=UTF-8''${encodeURIComponent(nomeSeguro)}`);
+    return res.end(doc.conteudo);
+  } catch (e) {
+    console.error("Erro ao abrir documento da importação:", e);
+    return res.status(500).json({ erro: "Erro ao abrir o documento" });
+  }
+};
+
+exports.removerDocumento = async (req, res) => {
+  try {
+    const doc = await documentoDaOrganizacao(req.params.docId, req.organizacao_id);
+    if (!doc) return res.status(404).json({ erro: "Documento não encontrado" });
+    await doc.destroy();
+    return res.json({ mensagem: "Documento removido" });
+  } catch (e) {
+    console.error("Erro ao remover documento da importação:", e);
+    return res.status(500).json({ erro: "Erro ao remover o documento" });
   }
 };

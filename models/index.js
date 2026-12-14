@@ -24,6 +24,7 @@ const Sequencia = require("./Sequencia");
 const Pedido = require("./Pedido");
 const PedidoItem = require("./PedidoItem");
 const Importacao = require("./Importacao");
+const ImportacaoDocumento = require("./ImportacaoDocumento");
 const Cotacao = require("./Cotacao");
 const CotacaoAnexo = require("./CotacaoAnexo");
 const RequisicaoMaterial = require("./RequisicaoMaterial");
@@ -235,6 +236,8 @@ Importacao.belongsTo(Pedido, { foreignKey: "pedido_id" });
 Importacao.belongsTo(Cliente, { foreignKey: "fornecedor_id", as: "fornecedor" });
 Usuario.hasMany(Importacao, { foreignKey: "usuario_id", as: "importacoes" });
 Importacao.belongsTo(Usuario, { foreignKey: "usuario_id", as: "usuario" });
+Importacao.hasMany(ImportacaoDocumento, { foreignKey: "importacao_id", as: "documentos_ficheiros" });
+ImportacaoDocumento.belongsTo(Importacao, { foreignKey: "importacao_id" });
 
 Organizacao.hasMany(Cotacao, { foreignKey: "organizacao_id" });
 Cotacao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
@@ -393,6 +396,7 @@ module.exports = {
   Pedido,
   PedidoItem,
   Importacao,
+  ImportacaoDocumento,
   Cotacao,
   CotacaoAnexo,
   RequisicaoMaterial,
