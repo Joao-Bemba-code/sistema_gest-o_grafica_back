@@ -825,6 +825,71 @@ async function aplicarMigracoesSql(sequelize) {
  * Ponto Ãºnico de entrada das migraÃ§Ãµes. Chamado pelo index.js no arranque,
  * antes de o servidor aceitar pedidos. Idempotente: pode correr sempre.
  */
+// O sync de produção corre sem alter (NODE_ENV=production), por isso colunas
+// novas acrescentadas às models nunca chegam sozinhas à base de dados. Basta
+// uma coluna em falta para qualquer SELECT dessa tabela falhar com
+// "Unknown column" e o login/gravação devolver 500. Esta rotina repõe APENAS
+// colunas em falta: nunca remove nem altera as existentes. Tabelas em falta
+// ficam a cargo do sync.
+async function adicionarColunasEmFalta(sequelize) {
+  if (sequelize.getDialect() !== "mysql") return;
+  const qi = sequelize.getQueryInterface();
+  let adicionadas = 0;
+
+  for (const model of Object.values(sequelize.models || {})) {
+    let tabela;
+    try {
+      tabela = model.getTableName();
+      if (tabela && typeof tabela !== "string") tabela = tabela.tableName;
+    } catch (e) {
+      continue;
+    }
+    if (!tabela) continue;
+
+    let existentes;
+    try {
+      existentes = await sequelize.query(
+        `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${tabela}'`,
+        { type: sequelize.QueryTypes.SELECT }
+      );
+    } catch (e) {
+      continue;
+    }
+    // Tabela inexistente: o sync cria-a com todas as colunas.
+    if (!existentes.length) continue;
+
+    const colunas = new Set(existentes.map((c) => c.COLUMN_NAME));
+    for (const [atributo, def] of Object.entries(model.rawAttributes || {})) {
+      const coluna = def.field || atributo;
+      if (colunas.has(coluna) || def.primaryKey) continue;
+      const tipo = def.type;
+      if (!tipo || tipo.key === "VIRTUAL") continue;
+
+      const opcoes = { type: tipo, allowNull: def.allowNull !== false };
+      if (def.defaultValue !== undefined) opcoes.defaultValue = def.defaultValue;
+
+      try {
+        await qi.addColumn(tabela, coluna, opcoes);
+        adicionadas++;
+        console.log(`MIGRACAO: ${tabela}.${coluna} reposta`);
+      } catch (e) {
+        // Coluna NOT NULL sem valor por omissão não pode ser criada numa
+        // tabela com registos: entra como opcional para desbloquear o acesso.
+        try {
+          await qi.addColumn(tabela, coluna, { type: tipo, allowNull: true });
+          adicionadas++;
+          console.log(`MIGRACAO: ${tabela}.${coluna} reposta (opcional)`);
+        } catch (e2) {
+          console.error(`MIGRACAO: falhou repor ${tabela}.${coluna}: ${e2.message}`);
+        }
+      }
+    }
+  }
+
+  if (adicionadas) console.log(`MIGRACOES: ${adicionadas} coluna(s) reposta(s).`);
+}
+
 async function executarMigracoes(sequelize) {
   const usaMysql = sequelize.getDialect() === "mysql";
   // Arranque silencioso confunde: avisar ja que a preparacao comecou.
@@ -865,6 +930,9 @@ async function executarMigracoes(sequelize) {
   }
 
   if (usaMysql) {
+    // Antes das migrações que já conhecem colunas específicas: repõe tudo o
+    // que estiver em falta nas models (ex.: instalações antigas).
+    await adicionarColunasEmFalta(sequelize);
     await aplicarMigracoesSql(sequelize);
     await aplicarMigracoesMysql(sequelize);
   }
@@ -895,7 +963,7 @@ async function executarMigracoes(sequelize) {
   console.log("MIGRAÃ‡Ã•ES: concluÃ­das.");
 }
 
-module.exports = { executarMigracoes };
+module.exports = { executarMigracoes, adicionarColunasEmFalta };
 
 if (require.main === module) {
   const { sequelize } = require("./models");

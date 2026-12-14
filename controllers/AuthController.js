@@ -99,6 +99,9 @@ exports.login = async (req, res) => {
     res.cookie(COOKIE_SESSAO, token, COOKIE_OPTS());
     return res.json({ token, usuario: semSenha(usuario) });
   } catch (e) {
+    // Sem o erro nos logs do servidor (Render) um 500 no login era impossível
+    // de diagnosticar: ficava só "Erro interno no servidor".
+    console.error("Erro no login:", e);
     return res.status(500).json({ erro: "Erro interno no servidor" });
   }
 };
