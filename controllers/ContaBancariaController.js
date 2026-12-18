@@ -36,7 +36,9 @@ exports.criar = async (req, res) => {
       return res.status(400).json({ erro: "Nome do banco é obrigatório" });
     }
     const tipo = TIPOS_CONTA.includes(tipo_conta) ? tipo_conta : "corrente";
-    const saldo = parseFloat(saldo_inicial) || 0;
+    // Apenas administrador pode definir o saldo inicial da conta.
+    const saldoPermitido = req.usuario && req.usuario.perfil === "admin";
+    const saldo = saldoPermitido ? (parseFloat(saldo_inicial) || 0) : 0;
     const conta = await ContaBancaria.create({
       organizacao_id: req.organizacao_id,
       banco_nome: String(banco_nome).trim(),
@@ -95,12 +97,26 @@ exports.atualizar = async (req, res) => {
     delete dados.id;
     delete dados.organizacao_id;
     if (dados.tipo_conta && !TIPOS_CONTA.includes(dados.tipo_conta)) delete dados.tipo_conta;
-    if (dados.saldo_inicial !== undefined) dados.saldo_inicial = parseFloat(dados.saldo_inicial) || 0;
+    if (dados.saldo_inicial !== undefined) {
+      if (req.usuario && req.usuario.perfil === "admin") {
+        dados.saldo_inicial = parseFloat(dados.saldo_inicial) || 0;
+      } else {
+        delete dados.saldo_inicial;
+      }
+    }
+
+    // Apenas administrador pode alterar o saldo atual da conta.
+    if (dados.saldo_atual !== undefined) {
+      if (!req.usuario || req.usuario.perfil !== "admin") {
+        return res.status(403).json({ erro: "Apenas o administrador pode alterar o saldo da conta." });
+      }
+      dados.saldo_atual = parseFloat(dados.saldo_atual) || 0;
+    }
 
     // Se o saldo_atual for ajustado manualmente, regista um movimento de
     // tesouraria com a diferença (entrada se aumentou, saída se diminuiu).
     if (dados.saldo_atual !== undefined) {
-      const novoSaldo = parseFloat(dados.saldo_atual) || 0;
+      const novoSaldo = dados.saldo_atual;
       const dif = novoSaldo - Number(conta.saldo_atual || 0);
       if (dif > 0) {
         try {
