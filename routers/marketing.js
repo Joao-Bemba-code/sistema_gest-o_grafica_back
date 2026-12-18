@@ -36,5 +36,6 @@ router.get("/publicacoes/:id", ver, MarketingController.buscarPublicacao);
 router.post("/publicacoes", criar, MarketingController.criarPublicacao);
 router.put("/publicacoes/:id", editar, MarketingController.atualizarPublicacao);
 router.post("/publicacoes/:id/anular", editar, MarketingController.anularPublicacao);
+router.post("/publicacoes/:id/estatisticas", editar, MarketingController.sincronizarEstatisticasPublicacao);
 
 module.exports = router;

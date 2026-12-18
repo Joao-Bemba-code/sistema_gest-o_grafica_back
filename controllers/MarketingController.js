@@ -1,5 +1,6 @@
 const { MarketingCampanha, MarketingLead, MarketingCatalogo, MarketingPublicacao, Cliente } = require("../models");
 const auditoria = require("../services/auditoria");
+const { obterEstatisticas } = require("../services/marketingEstatisticas");
 
 function normalizar(body) {
   const dados = { ...body };
@@ -15,6 +16,21 @@ function normalizar(body) {
     if (!(campo in dados)) continue;
     const n = Number(dados[campo]);
     dados[campo] = dados[campo] === "" || dados[campo] === null || isNaN(n) ? null : n;
+  }
+  // Estatísticas das redes sociais: entram só pela sincronização com as APIs.
+  for (const campo of ["visualizacoes", "visualizadores", "gostos", "comentarios", "partilhas", "estatisticas_em"]) {
+    delete dados[campo];
+  }
+  // Link público da publicação.
+  if ("link" in dados) {
+    const l = typeof dados.link === "string" ? dados.link.trim() : "";
+    dados.link = l ? l.slice(0, 500) : null;
+  }
+  // Imagem da publicação: aceita apenas data URL de imagem, até ~3 MB.
+  if ("imagem" in dados) {
+    const img = dados.imagem;
+    const valida = typeof img === "string" && /^data:image\/(png|jpeg|webp);base64,/.test(img);
+    dados.imagem = valida && img.length <= 3000000 ? img : null;
   }
   return dados;
 }
@@ -391,3 +407,26 @@ exports.atualizarPublicacao = async (req, res) => {
 };
 
 exports.anularPublicacao = (req, res) => anularGenerico(req, res, MarketingPublicacao, "marketing_publicacao", "Publicação");
+
+// Vai buscar visualizações, visualizadores, gostos, comentários e partilhas.
+exports.sincronizarEstatisticasPublicacao = async (req, res) => {
+  try {
+    const p = await encontrar(req, MarketingPublicacao);
+    if (!p) return res.status(404).json({ erro: "Publicação não encontrada" });
+    const link = (req.body && req.body.link) || p.link;
+    if (!link) return res.status(400).json({ erro: "Preencha o link da publicação antes de actualizar as estatísticas." });
+    const m = await obterEstatisticas(link, p.plataforma);
+    const dados = { link: String(link).trim().slice(0, 500), estatisticas_em: new Date() };
+    for (const campo of ["visualizacoes", "visualizadores", "gostos", "comentarios", "partilhas"]) {
+      if (m[campo] !== null && m[campo] !== undefined) {
+        dados[campo] = Math.max(0, Math.round(Number(m[campo]) || 0));
+      }
+    }
+    await p.update(dados);
+    auditar(req, "marketing.publicacao.estatisticas", "marketing_publicacao", p, `Estatísticas actualizadas (${p.plataforma})`);
+    return res.json(serializar(p));
+  } catch (e) {
+    const semConfig = /Falta configurar/.test(e.message || "");
+    return res.status(semConfig ? 400 : 502).json({ erro: e.message || "Erro ao obter estatísticas da publicação" });
+  }
+};

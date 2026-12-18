@@ -581,6 +581,14 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("marketing_publicacao", "ordem_pagamento", "VARCHAR(60) NULL");
   await adicionar("marketing_publicacao", "aprovado_por", "VARCHAR(150) NULL");
   await adicionar("marketing_publicacao", "checklist", "TEXT NULL");
+  await adicionar("marketing_publicacao", "imagem", "LONGTEXT NULL");
+  await adicionar("marketing_publicacao", "link", "VARCHAR(500) NULL");
+  await adicionar("marketing_publicacao", "visualizacoes", "INT NULL");
+  await adicionar("marketing_publicacao", "visualizadores", "INT NULL");
+  await adicionar("marketing_publicacao", "gostos", "INT NULL");
+  await adicionar("marketing_publicacao", "comentarios", "INT NULL");
+  await adicionar("marketing_publicacao", "partilhas", "INT NULL");
+  await adicionar("marketing_publicacao", "estatisticas_em", "DATETIME NULL");
 
   // 2FA TOTP das contas do painel de suporte (segredo cifrado na aplicaÃ§Ã£o).
   await adicionar("suporte_usuario", "totp_secret", "TEXT NULL");

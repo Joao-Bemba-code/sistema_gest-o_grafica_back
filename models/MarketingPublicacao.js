@@ -13,10 +13,20 @@ const MarketingPublicacao = sequelize.define("marketing_publicacao", {
   data_publicacao: { type: DataTypes.DATEONLY, allowNull: false },
   hora_publicacao: { type: DataTypes.STRING(10) },
   conteudo: { type: DataTypes.TEXT, allowNull: false },
+  // Imagem da publicação (data URL: data:image/...;base64,...).
+  imagem: { type: DataTypes.TEXT("long"), allowNull: true },
   estado: { type: DataTypes.ENUM("agendada", "publicada", "cancelada"), defaultValue: "agendada" },
   // Alcance: meta planeada e valor medido na plataforma (nº de contas alcançadas).
   alcance_meta: { type: DataTypes.INTEGER, allowNull: true },
   alcance: { type: DataTypes.INTEGER, allowNull: true },
+  // Link público da publicação e estatísticas lidas das APIs oficiais.
+  link: { type: DataTypes.STRING(500), allowNull: true },
+  visualizacoes: { type: DataTypes.INTEGER, allowNull: true },
+  visualizadores: { type: DataTypes.INTEGER, allowNull: true },
+  gostos: { type: DataTypes.INTEGER, allowNull: true },
+  comentarios: { type: DataTypes.INTEGER, allowNull: true },
+  partilhas: { type: DataTypes.INTEGER, allowNull: true },
+  estatisticas_em: { type: DataTypes.DATE, allowNull: true },
   // Chamada para ação e verba de impulsionamento da peça.
   cta: { type: DataTypes.STRING(200) },
   verba_paga: { type: DataTypes.DECIMAL(12, 2), defaultValue: 0 },
