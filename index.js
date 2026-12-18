@@ -20,7 +20,7 @@ process.on("unhandledRejection", (motivo) => {
   logger.error("Promise rejeitada sem tratamento", { erro: motivo });
 });
 
-const PORTA = process.env.PORT || process.env.port || 8000;
+const PORTA = Number(process.env.PORT) || Number(process.env.port) || 8000;
 // O frontend usa http://localhost:8000/api (IPv4). Sem HOST explícito o Node
 // pode ficar apenas em :: e o browser não consegue chegar à API.
 const HOST = process.env.HOST || "0.0.0.0";

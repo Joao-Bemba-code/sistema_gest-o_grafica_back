@@ -904,6 +904,13 @@ async function executarMigracoes(sequelize) {
   console.log("MIGRACOES: a preparar a base de dados (pode demorar ~1 minuto)...");
 
   if (usaMysql) {
+    // Cria a base de dados no MySQL local se ainda não existir.
+    try {
+      const { garantirBaseDados } = require("./config/criarBaseDados");
+      await garantirBaseDados();
+    } catch (e) {
+      console.warn("MIGRACOES: não foi possível criar a base de dados automaticamente:", e.message);
+    }
     try {
       await prepararSchemaAntesSync(sequelize);
       // Limpar Ã³rfÃ£os antes do sync para evitar falha na criaÃ§Ã£o de FKs.

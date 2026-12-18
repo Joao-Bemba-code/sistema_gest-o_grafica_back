@@ -53,7 +53,7 @@ if (dialect === "sqlite") {
     process.env.Database_User || "root",
     process.env.Database_Pass || "1234",
     {
-      host: process.env.Host || "localhost",
+      host: process.env.DB_HOST || process.env.Host || "localhost",
       port: parseInt(process.env.Database_Port, 10) || 3306,
       dialect: "mysql",
       logging: false,

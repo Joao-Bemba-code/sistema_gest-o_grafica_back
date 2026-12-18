@@ -353,8 +353,10 @@ exports.anularCatalogo = (req, res) => anularGenerico(req, res, MarketingCatalog
 
 exports.listarPublicacoes = async (req, res) => {
   try {
-    const { plataforma, estado, busca } = req.query;
+    const { plataforma, estado, busca, incluir_anulados } = req.query;
     const where = { organizacao_id: req.organizacao_id };
+    // Publicações anuladas deixam de aparecer na lista.
+    if (incluir_anulados !== "1" && incluir_anulados !== "true") where.anulado = false;
     if (plataforma) where.plataforma = plataforma;
     if (estado) where.estado = estado;
     if (busca) {

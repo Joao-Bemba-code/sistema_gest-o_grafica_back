@@ -6,6 +6,7 @@
 //   TIKTOK_ACCESS_TOKEN - token da conta do TikTok (escopo video.list)
 
 const GRAPH = "https://graph.facebook.com/v21.0";
+const GRAPH_FB = "https://graph.facebook.com/v27.0";
 const TIKTOK = "https://open.tiktokapis.com/v2";
 const TIMEOUT_MS = 20000;
 
@@ -38,54 +39,129 @@ function detectarPlataforma(link) {
 
 /* ── Facebook ────────────────────────────────────────────────────── */
 
-async function idDoPostFacebook(link, token) {
+// A Página dona do token (o token é um Page access token: /me devolve a Página).
+let paginaDoToken = null;
+async function obterPagina(token) {
+  if (paginaDoToken) return paginaDoToken;
+  const r = await pedirJSON(`${GRAPH}/me?fields=id,name&access_token=${encodeURIComponent(token)}`);
+  if (!r.id) throw new Error("O token do Facebook não devolve a Página.");
+  paginaDoToken = { id: r.id, nome: r.name };
+  return paginaDoToken;
+}
+
+function idPostDoLink(link) {
   const u = new URL(link);
   const story = u.searchParams.get("story_fbid");
   const idPagina = u.searchParams.get("id");
-  if (story && idPagina) return `${idPagina}_${story}`;
-  const r = await pedirJSON(`${GRAPH}/?id=${encodeURIComponent(link)}&access_token=${encodeURIComponent(token)}`);
-  if (r.id) return r.id;
-  throw new Error("Não foi possível identificar a publicação do Facebook a partir deste link.");
+  if (story && idPagina) return { id: `${idPagina}_${story}`, postId: story };
+  const m =
+    /\/(?:posts|permalink|videos|reel)\/(\d+)/.exec(u.pathname) ||
+    /\/photos\/[^/]+\/(\d+)/.exec(u.pathname);
+  if (m) return { id: null, postId: m[1] };
+  const fbid = u.searchParams.get("fbid") || u.searchParams.get("v");
+  if (fbid && /^\d+$/.test(fbid)) return { id: null, postId: fbid };
+  return { id: null, postId: null };
+}
+
+// O ID do Graph de um post da Página é {idPagina}_{idPost}. O link público
+// pode mostrar outro número (perfil antigo), por isso confirma-se na lista de
+// publicações da Página antes de usar o ID.
+async function idDoPostFacebook(link, token) {
+  const pagina = await obterPagina(token);
+  const { id: direto, postId } = idPostDoLink(link);
+  if (direto) {
+    try {
+      const x = await pedirJSON(`${GRAPH}/${encodeURIComponent(direto)}?fields=id&access_token=${encodeURIComponent(token)}`);
+      if (x.id) return x.id;
+    } catch {
+      // tenta pela lista de publicações da Página
+    }
+  }
+  if (postId) {
+    const candidato = `${pagina.id}_${postId}`;
+    try {
+      const x = await pedirJSON(`${GRAPH}/${encodeURIComponent(candidato)}?fields=id&access_token=${encodeURIComponent(token)}`);
+      if (x.id) return x.id;
+    } catch {
+      // continua
+    }
+  }
+  // Procura na lista de publicações da Página (até 5 páginas de 100).
+  const alvo = link.split(/[?#]/)[0].replace(/\/$/, "");
+  let url = `${GRAPH}/${encodeURIComponent(pagina.id)}/posts?fields=id,permalink_url&limit=100&access_token=${encodeURIComponent(token)}`;
+  for (let p = 0; p < 5 && url; p += 1) {
+    const pag = await pedirJSON(url);
+    for (const m of pag.data || []) {
+      const perm = (m.permalink_url || "").split(/[?#]/)[0].replace(/\/$/, "");
+      if (perm === alvo || (postId && (m.id === `${pagina.id}_${postId}` || perm.endsWith(`/posts/${postId}`)))) {
+        return m.id;
+      }
+    }
+    url = pag.paging?.next || null;
+  }
+  throw new Error("Publicação não encontrada na Página do Facebook ligada. Só é possível ler dados das publicações da própria Página.");
 }
 
 async function estatisticasFacebook(link) {
   const token = process.env.META_ACCESS_TOKEN;
   if (!token) {
-    throw new Error("Falta configurar META_ACCESS_TOKEN no ficheiro backend_sg_grafica/.env (token da Página de Facebook com read_insights).");
+    throw new Error("Falta configurar META_ACCESS_TOKEN no ficheiro .env (Page access token do Facebook).");
   }
   const id = await idDoPostFacebook(link, token);
-  const base = `${GRAPH}/${encodeURIComponent(id)}?access_token=${encodeURIComponent(token)}`;
   const r = { visualizacoes: null, visualizadores: null, gostos: null, comentarios: null, partilhas: null };
 
-  // Gostos, comentários e partilhas.
+  // Dados básicos da publicação (sempre disponíveis na própria Página).
   try {
-    const b = await pedirJSON(`${base}&fields=likes.summary(true),comments.summary(true),shares`);
-    r.gostos = b.likes?.summary?.total ?? null;
-    r.comentarios = b.comments?.summary?.total ?? null;
-    r.partilhas = b.shares?.count ?? 0;
+    const b = await pedirJSON(
+      `${GRAPH_FB}/${encodeURIComponent(id)}?fields=message,created_time,permalink_url,shares&access_token=${encodeURIComponent(token)}`
+    );
+    if (b.shares && typeof b.shares.count === "number") r.partilhas = b.shares.count;
   } catch {
-    // sem permissão para estas métricas: ficam vazias
+    // sem dados básicos: seguem as métricas
+  }
+
+  // Reações e comentários (podem exigir pages_read_user_content na app).
+  try {
+    const b = await pedirJSON(
+      `${GRAPH_FB}/${encodeURIComponent(id)}?fields=reactions.summary(true),comments.summary(true)&access_token=${encodeURIComponent(token)}`
+    );
+    if (typeof b.reactions?.summary?.total_count === "number") r.gostos = b.reactions.summary.total_count;
+    if (typeof b.comments?.summary?.total_count === "number") r.comentarios = b.comments.summary.total_count;
+  } catch {
+    // sem permissão: as métricas de insights abaixo podem preencher os gostos
   }
 
   // Insights: cada métrica é pedida à parte (uma métrica inválida não estraga as outras).
-  const metricas = ["post_impressions_unique", "post_video_views_unique", "post_video_views", "post_impressions"];
+  // Em 2026 a Meta usa post_media_view / post_total_media_view_unique (as impressões foram retiradas).
+  const metricas = ["post_media_view", "post_total_media_view_unique", "post_video_views", "post_reactions_by_type_total"];
   const valores = {};
   await Promise.all(
     metricas.map(async (nome) => {
       try {
-        const x = await pedirJSON(`${base}&fields=insights.metric(${nome}).period(lifetime)`);
-        const v = x.insights?.data?.[0]?.values?.[0]?.value;
-        if (typeof v === "number") valores[nome] = v;
+        const x = await pedirJSON(
+          `${GRAPH_FB}/${encodeURIComponent(id)}/insights?metric=${nome}&period=lifetime&access_token=${encodeURIComponent(token)}`
+        );
+        const v = x.data?.[0]?.values?.[0]?.value;
+        if (v !== undefined && v !== null) valores[nome] = v;
       } catch {
         // métrica não disponível para este tipo de publicação
       }
     })
   );
-  r.visualizadores = valores.post_impressions_unique ?? valores.post_video_views_unique ?? null;
-  r.visualizacoes = valores.post_video_views ?? valores.post_impressions ?? null;
+  if (typeof valores.post_media_view === "number") r.visualizacoes = valores.post_media_view;
+  else if (typeof valores.post_video_views === "number") r.visualizacoes = valores.post_video_views;
+  if (typeof valores.post_total_media_view_unique === "number") r.visualizadores = valores.post_total_media_view_unique;
+  if (r.gostos == null && valores.post_reactions_by_type_total && typeof valores.post_reactions_by_type_total === "object") {
+    const total = Object.values(valores.post_reactions_by_type_total).reduce((s, n) => s + (Number(n) || 0), 0);
+    if (total > 0 || Object.keys(valores.post_reactions_by_type_total).length > 0) r.gostos = total;
+  }
 
-  if (r.visualizacoes == null && r.visualizadores == null && r.gostos == null) {
-    throw new Error("A Meta não devolveu dados deste link. Confirme que é uma publicação pública da Página e que o token tem pages_read_engagement, pages_read_user_content e read_insights.");
+  // Se a Meta não devolver nada, explica o que falta na app.
+  const temDados = ["visualizacoes", "visualizadores", "gostos", "comentarios", "partilhas"].some((c) => r[c] != null);
+  if (!temDados) {
+    throw new Error(
+      "A publicação foi encontrada na Página, mas a Meta não devolveu estatísticas. A app Kamatambu precisa das permissões read_insights e pages_read_user_content (use o token de um administrador da app ou aprove essas permissões no painel de developers)."
+    );
   }
   return r;
 }
