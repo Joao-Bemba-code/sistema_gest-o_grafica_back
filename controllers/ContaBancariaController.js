@@ -1,4 +1,5 @@
 const { ContaBancaria, TesourariaMovimento } = require("../models");
+const { pode } = require("../services/permissoes");
 
 const TIPOS_CONTA = ["corrente", "poupanca", "caixa", "investimento"];
 
@@ -36,8 +37,9 @@ exports.criar = async (req, res) => {
       return res.status(400).json({ erro: "Nome do banco é obrigatório" });
     }
     const tipo = TIPOS_CONTA.includes(tipo_conta) ? tipo_conta : "corrente";
-    // Apenas administrador pode definir o saldo inicial da conta.
-    const saldoPermitido = req.usuario && req.usuario.perfil === "admin";
+    // O saldo inicial só pode ser definido por quem tem permissão de edição
+    // da tesouraria (administrador ou utilizador a quem o admin concedeu).
+    const saldoPermitido = pode(req.usuario, "tesouraria", "editar");
     const saldo = saldoPermitido ? (parseFloat(saldo_inicial) || 0) : 0;
     const conta = await ContaBancaria.create({
       organizacao_id: req.organizacao_id,
@@ -98,17 +100,18 @@ exports.atualizar = async (req, res) => {
     delete dados.organizacao_id;
     if (dados.tipo_conta && !TIPOS_CONTA.includes(dados.tipo_conta)) delete dados.tipo_conta;
     if (dados.saldo_inicial !== undefined) {
-      if (req.usuario && req.usuario.perfil === "admin") {
+      if (pode(req.usuario, "tesouraria", "editar")) {
         dados.saldo_inicial = parseFloat(dados.saldo_inicial) || 0;
       } else {
         delete dados.saldo_inicial;
       }
     }
 
-    // Apenas administrador pode alterar o saldo atual da conta.
+    // O saldo atual só pode ser alterado por quem tem permissão de edição da
+    // tesouraria (administrador ou utilizador a quem o admin concedeu).
     if (dados.saldo_atual !== undefined) {
-      if (!req.usuario || req.usuario.perfil !== "admin") {
-        return res.status(403).json({ erro: "Apenas o administrador pode alterar o saldo da conta." });
+      if (!pode(req.usuario, "tesouraria", "editar")) {
+        return res.status(403).json({ erro: "Não tem permissão para alterar o saldo da conta." });
       }
       dados.saldo_atual = parseFloat(dados.saldo_atual) || 0;
     }
