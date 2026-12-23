@@ -1,6 +1,7 @@
 const bcrypt = require("bcryptjs");
 const { Usuario, LoginLog } = require("../models");
 const { PERFIS } = require("../services/permissoes");
+const { garantirVagaUtilizador } = require("../services/subscricoes");
 const auditoria = require("../services/auditoria");
 
 const EXCLUIR_SENHA = { exclude: ["senha", "pin_hash"] };
@@ -27,6 +28,8 @@ exports.criar = async (req, res) => {
     }
     const existe = await Usuario.findOne({ where: { email, organizacao_id: req.organizacao_id } });
     if (existe) return res.status(409).json({ erro: "Já existe um utilizador com este email" });
+
+    await garantirVagaUtilizador(req.organizacao_id);
 
     // Só um administrador pode criar outro administrador ou atribuir
     // permissões personalizadas; caso contrário, força o perfil de produção.
@@ -56,6 +59,7 @@ exports.criar = async (req, res) => {
     });
     return res.status(201).json(dados);
   } catch (e) {
+    if (e.status) return res.status(e.status).json({ erro: e.message, codigo: e.codigo });
     console.error("Erro ao criar utilizador:", e);
     return res.status(500).json({ erro: "Erro ao criar utilizador" });
   }

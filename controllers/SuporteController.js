@@ -3,7 +3,7 @@ const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const { Op, fn, col, literal } = require("sequelize");
 const { sequelize, SuporteUsuario, Organizacao, Plano, Usuario, LoginLog, SuporteAuditoria, PedidoDemonstracao, Subscricao } = require("../models");
-const { hojeISO, dataDaquiADias } = require("../services/subscricoes");
+const { hojeISO, dataDaquiADias, garantirVagaUtilizador } = require("../services/subscricoes");
 const loginLog = require("../services/loginLog");
 const suporteAuditoria = require("../services/suporteAuditoria");
 const { registarFalha, limparFalhas } = require("../protect/loginLimit");
@@ -72,6 +72,7 @@ async function criarUsuarioDeOrg(organizacaoId, dados, opcoes = {}) {
   }
   const existe = await Usuario.findOne({ where: { email }, transaction: opcoes.transaction });
   if (existe) throw erroComStatus("Já existe um utilizador com este email", 409);
+  await garantirVagaUtilizador(organizacaoId, { transaction: opcoes.transaction });
   const hash = await bcrypt.hash(senha, 10);
   return Usuario.create({
     organizacao_id: organizacaoId,
