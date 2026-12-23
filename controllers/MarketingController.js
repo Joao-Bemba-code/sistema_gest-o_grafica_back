@@ -1,6 +1,11 @@
 const { MarketingCampanha, MarketingLead, MarketingCatalogo, MarketingPublicacao, Cliente } = require("../models");
 const auditoria = require("../services/auditoria");
 const { obterEstatisticas } = require("../services/marketingEstatisticas");
+const {
+  obterCredenciaisMarketing,
+  estadoCredenciaisMarketing,
+  guardarCredenciaisMarketing,
+} = require("../services/marketingCredenciais");
 
 function normalizar(body) {
   const dados = { ...body };
@@ -17,10 +22,16 @@ function normalizar(body) {
     const n = Number(dados[campo]);
     dados[campo] = dados[campo] === "" || dados[campo] === null || isNaN(n) ? null : n;
   }
-  // Estatísticas das redes sociais: entram só pela sincronização com as APIs.
-  for (const campo of ["visualizacoes", "visualizadores", "gostos", "comentarios", "partilhas", "estatisticas_em"]) {
-    delete dados[campo];
+  // Estatísticas das redes sociais: podem ser lidas pelas APIs ou preenchidas
+  // à mão quando a Meta bloqueia o acesso automático.
+  for (const campo of ["visualizacoes", "visualizadores", "gostos", "comentarios", "partilhas"]) {
+    if (!(campo in dados)) continue;
+    const n = Number(dados[campo]);
+    dados[campo] =
+      dados[campo] === "" || dados[campo] === null || isNaN(n) ? null : Math.max(0, Math.round(n));
   }
+  // A data da última leitura só é gravada pela sincronização com as APIs.
+  delete dados.estatisticas_em;
   // Link público da publicação.
   if ("link" in dados) {
     const l = typeof dados.link === "string" ? dados.link.trim() : "";
@@ -410,6 +421,38 @@ exports.atualizarPublicacao = async (req, res) => {
 
 exports.anularPublicacao = (req, res) => anularGenerico(req, res, MarketingPublicacao, "marketing_publicacao", "Publicação");
 
+/* ── Chaves de acesso às redes sociais ───────────────────────────── */
+
+// Cada organização vê e guarda as suas próprias chaves. Os tokens nunca são
+// devolvidos: só se estão definidos.
+exports.buscarConfiguracaoMarketing = async (req, res) => {
+  try {
+    return res.json(await estadoCredenciaisMarketing(req.organizacao_id));
+  } catch (e) {
+    return res.status(500).json({ erro: "Erro ao ler as chaves de acesso" });
+  }
+};
+
+exports.guardarConfiguracaoMarketing = async (req, res) => {
+  try {
+    const estado = await guardarCredenciaisMarketing(req.organizacao_id, req.body);
+    await auditoria.registrar({
+      req,
+      acao: "marketing.chaves.guardar",
+      alvoTipo: "organizacao",
+      alvoId: req.organizacao_id,
+      detalhe: {
+        meta: estado.meta_definido,
+        instagram: !!estado.ig_user_id,
+        tiktok: estado.tiktok_definido,
+      },
+    });
+    return res.json(estado);
+  } catch (e) {
+    return res.status(e.status || 500).json({ erro: e.status ? e.message : "Erro ao guardar as chaves de acesso" });
+  }
+};
+
 // Vai buscar visualizações, visualizadores, gostos, comentários e partilhas.
 exports.sincronizarEstatisticasPublicacao = async (req, res) => {
   try {
@@ -417,7 +460,8 @@ exports.sincronizarEstatisticasPublicacao = async (req, res) => {
     if (!p) return res.status(404).json({ erro: "Publicação não encontrada" });
     const link = (req.body && req.body.link) || p.link;
     if (!link) return res.status(400).json({ erro: "Preencha o link da publicação antes de actualizar as estatísticas." });
-    const m = await obterEstatisticas(link, p.plataforma);
+    const credenciais = await obterCredenciaisMarketing(req.organizacao_id);
+    const m = await obterEstatisticas(link, p.plataforma, credenciais);
     const dados = { link: String(link).trim().slice(0, 500), estatisticas_em: new Date() };
     for (const campo of ["visualizacoes", "visualizadores", "gostos", "comentarios", "partilhas"]) {
       if (m[campo] !== null && m[campo] !== undefined) {
@@ -428,7 +472,7 @@ exports.sincronizarEstatisticasPublicacao = async (req, res) => {
     auditar(req, "marketing.publicacao.estatisticas", "marketing_publicacao", p, `Estatísticas actualizadas (${p.plataforma})`);
     return res.json(serializar(p));
   } catch (e) {
-    const semConfig = /Falta configurar/.test(e.message || "");
+    const semConfig = /Falta a chave/.test(e.message || "");
     return res.status(semConfig ? 400 : 502).json({ erro: e.message || "Erro ao obter estatísticas da publicação" });
   }
 };

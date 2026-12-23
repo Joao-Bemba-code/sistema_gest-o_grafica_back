@@ -5,11 +5,24 @@ const requirePermissao = require("../protect/perm");
 
 router.use(auth);
 
-// A página de Relatórios usa as categorias sem exigir acesso ao módulo
-// de Recursos: quem pode ver relatórios pode ler esta lista.
-router.get("/", requirePermissao.requireQualquerPermissao([["categorias", "ver"], ["compras", "ver"], ["relatorios", "ver"]]), CategoriaController.listar);
-router.post("/", requirePermissao("categorias", "criar"), CategoriaController.criar);
-router.put("/:id", requirePermissao("categorias", "editar"), CategoriaController.atualizar);
-router.delete("/:id", requirePermissao("categorias", "eliminar"), CategoriaController.remover);
+// As categorias fazem parte do Stock: quem tem acesso a Stocks vê a lista.
+// A página de Relatórios também usa as categorias.
+const CATEGORIAS_LER = requirePermissao.requireQualquerPermissao([
+  ["categorias", "ver"],
+  ["estoque", "ver"],
+  ["utilizadores", "ver"],
+  ["compras", "ver"],
+  ["relatorios", "ver"],
+]);
+
+// Criar/editar/eliminar pode vir do módulo Recursos (categorias) ou do Stock.
+const CATEGORIAS_CRIAR = requirePermissao.requireQualquerPermissao([["categorias", "criar"], ["estoque", "criar"], ["utilizadores", "criar"]]);
+const CATEGORIAS_EDITAR = requirePermissao.requireQualquerPermissao([["categorias", "editar"], ["estoque", "editar"], ["utilizadores", "editar"]]);
+const CATEGORIAS_ELIMINAR = requirePermissao.requireQualquerPermissao([["categorias", "eliminar"], ["estoque", "eliminar"], ["utilizadores", "eliminar"]]);
+
+router.get("/", CATEGORIAS_LER, CategoriaController.listar);
+router.post("/", CATEGORIAS_CRIAR, CategoriaController.criar);
+router.put("/:id", CATEGORIAS_EDITAR, CategoriaController.atualizar);
+router.delete("/:id", CATEGORIAS_ELIMINAR, CategoriaController.remover);
 
 module.exports = router;

@@ -65,6 +65,7 @@ const MarketingCampanha = require("./MarketingCampanha");
 const MarketingLead = require("./MarketingLead");
 const MarketingCatalogo = require("./MarketingCatalogo");
 const MarketingPublicacao = require("./MarketingPublicacao");
+const MarketingConfiguracao = require("./MarketingConfiguracao");
 const UnidadeNegocio = require("./UnidadeNegocio");
 
 SuporteUsuario.hasMany(SuporteAuditoria, { foreignKey: "suporte_usuario_id" });
@@ -109,6 +110,9 @@ MarketingCatalogo.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
 Organizacao.hasMany(MarketingPublicacao, { foreignKey: "organizacao_id" });
 MarketingPublicacao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+
+Organizacao.hasOne(MarketingConfiguracao, { foreignKey: "organizacao_id" });
+MarketingConfiguracao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
 Organizacao.hasMany(UnidadeNegocio, { foreignKey: "organizacao_id" });
 UnidadeNegocio.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
@@ -447,6 +451,7 @@ module.exports = {
   MarketingLead,
   MarketingCatalogo,
   MarketingPublicacao,
+  MarketingConfiguracao,
   UnidadeNegocio,
   PedidoDemonstracao,
   Subscricao,
