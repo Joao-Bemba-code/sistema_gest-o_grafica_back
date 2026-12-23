@@ -1,5 +1,6 @@
 const sequelize = require("../config");
 const Organizacao = require("./Organizacao");
+const PedidoDemonstracao = require("./PedidoDemonstracao");
 const Usuario = require("./Usuario");
 const LoginLog = require("./LoginLog");
 const Cliente = require("./Cliente");
@@ -432,4 +433,5 @@ module.exports = {
   MarketingCatalogo,
   MarketingPublicacao,
   UnidadeNegocio,
+  PedidoDemonstracao,
 };

@@ -30,5 +30,6 @@ router.put("/usuarios/:id", SuporteController.atualizarUsuario);
 
 router.get("/acessos", SuporteController.listarAcessos);
 router.get("/auditoria", SuporteController.listarAuditoria);
+router.get("/pedidos-demonstracao", SuporteController.listarPedidosDemonstracao);
 
 module.exports = router;

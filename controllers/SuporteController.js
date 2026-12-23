@@ -2,7 +2,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const { Op, fn, col, literal } = require("sequelize");
-const { SuporteUsuario, Organizacao, Usuario, LoginLog, SuporteAuditoria } = require("../models");
+const { SuporteUsuario, Organizacao, Usuario, LoginLog, SuporteAuditoria, PedidoDemonstracao } = require("../models");
 const loginLog = require("../services/loginLog");
 const suporteAuditoria = require("../services/suporteAuditoria");
 const { registarFalha, limparFalhas } = require("../protect/loginLimit");
@@ -548,6 +548,50 @@ exports.listarAuditoria = async (req, res) => {
   } catch (e) {
     console.error("Erro ao listar auditoria (suporte):", e);
     return res.status(500).json({ erro: "Erro ao listar auditoria" });
+  }
+};
+
+exports.listarPedidosDemonstracao = async (req, res) => {
+  try {
+    const { pagina, limite, offset } = paginacao(req.query);
+    const where = {};
+    const busca = String(req.query.busca || "").trim();
+    if (busca) {
+      where[Op.or] = [
+        { nome: { [Op.like]: `%${busca}%` } },
+        { empresa: { [Op.like]: `%${busca}%` } },
+        { email: { [Op.like]: `%${busca}%` } },
+      ];
+    }
+
+    const total = await PedidoDemonstracao.count({ where });
+    const pedidos = await PedidoDemonstracao.findAll({
+      where,
+      order: [["id", "DESC"]],
+      offset,
+      limit: limite,
+    });
+    return res.json({
+      itens: pedidos.map((p) => ({
+        id: p.id,
+        nome: p.nome,
+        empresa: p.empresa,
+        email: p.email,
+        telefone: p.telefone,
+        mensagem: p.mensagem,
+        consentimento: p.consentimento,
+        estado: p.estado,
+        origem: p.origem,
+        criado_em: p.createdAt ?? null,
+      })),
+      total,
+      pagina,
+      limite,
+      totalPaginas: Math.max(1, Math.ceil(total / limite)),
+    });
+  } catch (e) {
+    console.error("Erro ao listar pedidos de demonstração (suporte):", e);
+    return res.status(500).json({ erro: "Erro ao listar pedidos de demonstração" });
   }
 };
 
