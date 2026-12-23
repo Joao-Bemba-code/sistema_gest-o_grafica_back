@@ -2,7 +2,8 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const { Op, fn, col, literal } = require("sequelize");
-const { sequelize, SuporteUsuario, Organizacao, Plano, Usuario, LoginLog, SuporteAuditoria, PedidoDemonstracao } = require("../models");
+const { sequelize, SuporteUsuario, Organizacao, Plano, Usuario, LoginLog, SuporteAuditoria, PedidoDemonstracao, Subscricao } = require("../models");
+const { hojeISO, dataDaquiADias } = require("../services/subscricoes");
 const loginLog = require("../services/loginLog");
 const suporteAuditoria = require("../services/suporteAuditoria");
 const { registarFalha, limparFalhas } = require("../protect/loginLimit");
@@ -660,7 +661,21 @@ exports.converterPedidoDemonstracao = async (req, res) => {
         t = null;
         return res.status(422).json({ erro: "Plano inválido ou indisponível." });
       }
+    } else {
+      plano = await Plano.findOne({
+        where: { nome: "Teste (7 dias)", activo: true },
+        transaction: t,
+      });
+      planoId = plano ? plano.id : null;
     }
+
+    // Conta criada a partir de demonstração tem sempre um período de teste
+    // (7 dias por omissão, ajustável pelo suporte).
+    let dias = parseInt(body.dias, 10);
+    if (!Number.isFinite(dias) || dias <= 0) dias = plano?.duracao_dias || 7;
+    dias = Math.max(1, Math.min(dias, 365));
+    const dataInicio = hojeISO();
+    const dataFim = dataDaquiADias(dias);
 
     const nomeOrganizacao = String(body.nome_organizacao || pedido.empresa || "").trim().slice(0, 200);
     if (nomeOrganizacao.length < 2) {
@@ -704,6 +719,17 @@ exports.converterPedidoDemonstracao = async (req, res) => {
       funcao: "admin",
     }, { transaction: t });
 
+    const subscricao = await Subscricao.create({
+      organizacao_id: org.id,
+      plano_id: planoId,
+      pedido_demonstracao_id: pedido.id,
+      tipo: "Teste",
+      data_inicio: dataInicio,
+      data_fim: dataFim,
+      estado: "Activa",
+      observacoes: "Conta criada a partir de pedido de demonstração.",
+    }, { transaction: t });
+
     await pedido.update({ estado: "convertido", organizacao_id: org.id }, { transaction: t });
     await t.commit();
     t = null;
@@ -719,6 +745,8 @@ exports.converterPedidoDemonstracao = async (req, res) => {
         plano: plano?.nome || null,
         admin_email: admin.email,
         senha_gerada: true,
+        dias,
+        data_fim: dataFim,
       }
     );
 
@@ -727,6 +755,14 @@ exports.converterPedidoDemonstracao = async (req, res) => {
       pedido_id: pedido.id,
       organizacao: { id: org.id, nome: org.nome, plano_id: org.plano_id },
       administrador: { id: admin.id, nome: admin.nome, email: admin.email },
+      subscricao: {
+        id: subscricao.id,
+        tipo: subscricao.tipo,
+        data_inicio: subscricao.data_inicio,
+        data_fim: subscricao.data_fim,
+        estado: subscricao.estado,
+        dias,
+      },
       credenciais: { email: admin.email, senha, gerada: true },
     });
   } catch (e) {

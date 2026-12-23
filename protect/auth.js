@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
 const { Usuario, Organizacao, Plano } = require("../models");
 const { modulosDoPlano } = require("../services/permissoes");
+const { obterAcessoOrganizacao } = require("../services/subscricoes");
 const { estaRevogado } = require("./tokenRevogados");
 
 const COOKIE_SESSAO = "sigraf_token";
@@ -53,8 +54,16 @@ module.exports = async (req, res, next) => {
     if (Number(decoded.tv || 0) !== Number(usuario.token_version || 0)) {
       return res.status(401).json({ erro: "Sessão expirada. Entre novamente." });
     }
+    // Subscrição de teste expirada bloqueia o acesso até o suporte reactivar.
+    const acesso = await obterAcessoOrganizacao(usuario.organizacao_id);
+    if (acesso.expirado) {
+      return res.status(403).json({
+        erro: "O período de teste terminou. Contacte o suporte para reactivar a conta.",
+        teste_expirado: true,
+      });
+    }
     // Módulos permitidos pelo plano da organização (null = sem restrição).
-    usuario.modulos_plano = modulosDoPlano(usuario.Organizacao?.plano?.modulos);
+    usuario.modulos_plano = modulosDoPlano(acesso.plano ? acesso.plano.modulos : null);
     req.usuario = usuario;
     req.organizacao_id = usuario.organizacao_id;
     next();

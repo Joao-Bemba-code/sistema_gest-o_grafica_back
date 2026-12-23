@@ -62,16 +62,44 @@ const PLANOS_INICIAIS = [
   },
 ];
 
+// Plano de teste usado nas contas criadas a partir de pedidos de demonstração.
+// Não aparece na landing page (o endpoint público exclui planos com "teste"
+// no nome), mas é visível e editável no painel de suporte.
+const PLANO_TESTE = {
+  nome: "Teste (7 dias)",
+  subtitulo: "Teste gratuito para pedidos de demonstração.",
+  descricao: "",
+  preco_mensal: 0,
+  duracao_dias: 7,
+  max_utilizadores: null,
+  funcionalidades: [
+    "7 dias de teste",
+    "Acesso aos módulos do plano",
+    "Sem compromisso",
+  ],
+  modulos: null,
+  destaque: false,
+  activo: true,
+};
+
 async function garantirPlanosIniciais() {
   try {
     const total = await Plano.count();
-    if (total > 0) return;
-    await Plano.bulkCreate(PLANOS_INICIAIS);
-    logger.info("Planos iniciais do KAMGEST criados", { total: PLANOS_INICIAIS.length });
+    if (total === 0) {
+      await Plano.bulkCreate([...PLANOS_INICIAIS, PLANO_TESTE]);
+      logger.info("Planos iniciais do KAMGEST criados", { total: PLANOS_INICIAIS.length + 1 });
+      return;
+    }
+    // Garante que o plano de teste existe mesmo em bases já com planos.
+    const existeTeste = await Plano.findOne({ where: { nome: PLANO_TESTE.nome } });
+    if (!existeTeste) {
+      await Plano.create(PLANO_TESTE);
+      logger.info("Plano de teste (7 dias) criado");
+    }
   } catch (e) {
     // Nunca impede o arranque do servidor.
     logger.error("Erro ao criar planos iniciais", { erro: e });
   }
 }
 
-module.exports = { garantirPlanosIniciais, PLANOS_INICIAIS };
+module.exports = { garantirPlanosIniciais, PLANOS_INICIAIS, PLANO_TESTE };

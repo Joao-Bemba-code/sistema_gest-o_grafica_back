@@ -3,6 +3,7 @@ const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const { Usuario, Organizacao, Plano } = require("../models");
 const { modulosDoPlano } = require("../services/permissoes");
+const { obterAcessoOrganizacao } = require("../services/subscricoes");
 const { registarFalha, limparFalhas } = require("../protect/loginLimit");
 const loginLog = require("../services/loginLog");
 const { COOKIE_SESSAO, tokenDoPedido } = require("../protect/auth");
@@ -47,10 +48,10 @@ function semSenha(usuario) {
 }
 
 // Inclui na resposta os módulos permitidos pelo plano da organização.
-function comModulosDoPlano(usuario) {
+function comModulosDoPlano(usuario, plano) {
   return {
     ...semSenha(usuario),
-    modulos_plano: modulosDoPlano(usuario.Organizacao?.plano?.modulos),
+    modulos_plano: modulosDoPlano(plano ? plano.modulos : null),
   };
 }
 
@@ -98,6 +99,21 @@ exports.login = async (req, res) => {
     if (!senhaOk) {
       return credenciaisInvalidas(usuario, "Credenciais inválidas");
     }
+    const acesso = await obterAcessoOrganizacao(usuario.organizacao_id);
+    if (acesso.expirado) {
+      await loginLog.registrar({
+        organizacao_id: usuario.organizacao_id,
+        usuario_id: usuario.id,
+        email,
+        sucesso: false,
+        ip,
+        user_agent: userAgent,
+      });
+      return res.status(403).json({
+        erro: "O período de teste terminou. Contacte o suporte para reactivar a conta.",
+        teste_expirado: true,
+      });
+    }
     limparFalhas(req);
     await loginLog.registrar({
       organizacao_id: usuario.organizacao_id,
@@ -111,7 +127,7 @@ exports.login = async (req, res) => {
     // Sessão principal via cookie HttpOnly; o token no corpo mantém-se apenas
     // como reserva para ambientes locais onde o browser não envia o cookie.
     res.cookie(COOKIE_SESSAO, token, COOKIE_OPTS());
-    return res.json({ token, usuario: comModulosDoPlano(usuario) });
+    return res.json({ token, usuario: comModulosDoPlano(usuario, acesso.plano) });
   } catch (e) {
     // Sem o erro nos logs do servidor (Render) um 500 no login era impossível
     // de diagnosticar: ficava só "Erro interno no servidor".
@@ -142,7 +158,14 @@ exports.perfil = async (req, res) => {
       attributes: { exclude: ["senha", "pin_hash"] },
       include: [INCLUDE_ORGANIZACAO_PLANO],
     });
-    return res.json(comModulosDoPlano(usuario));
+    const acesso = await obterAcessoOrganizacao(usuario.organizacao_id);
+    if (acesso.expirado) {
+      return res.status(403).json({
+        erro: "O período de teste terminou. Contacte o suporte para reactivar a conta.",
+        teste_expirado: true,
+      });
+    }
+    return res.json(comModulosDoPlano(usuario, acesso.plano));
   } catch (e) {
     return res.status(500).json({ erro: "Erro interno no servidor" });
   }

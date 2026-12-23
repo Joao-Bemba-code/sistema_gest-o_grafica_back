@@ -2,6 +2,7 @@ const sequelize = require("../config");
 const Organizacao = require("./Organizacao");
 const Plano = require("./Plano");
 const PedidoDemonstracao = require("./PedidoDemonstracao");
+const Subscricao = require("./Subscricao");
 const Usuario = require("./Usuario");
 const LoginLog = require("./LoginLog");
 const Cliente = require("./Cliente");
@@ -76,6 +77,13 @@ Plano.hasMany(Organizacao, { foreignKey: "plano_id", as: "organizacoes" });
 Organizacao.belongsTo(Plano, { foreignKey: "plano_id", as: "plano" });
 
 PedidoDemonstracao.belongsTo(Organizacao, { foreignKey: "organizacao_id", as: "organizacao" });
+
+Organizacao.hasMany(Subscricao, { foreignKey: "organizacao_id", as: "subscricoes" });
+Subscricao.belongsTo(Organizacao, { foreignKey: "organizacao_id", as: "organizacao" });
+Plano.hasMany(Subscricao, { foreignKey: "plano_id", as: "subscricoes" });
+Subscricao.belongsTo(Plano, { foreignKey: "plano_id", as: "plano" });
+PedidoDemonstracao.hasMany(Subscricao, { foreignKey: "pedido_demonstracao_id", as: "subscricoes" });
+Subscricao.belongsTo(PedidoDemonstracao, { foreignKey: "pedido_demonstracao_id", as: "pedido_demonstracao" });
 
 Organizacao.hasMany(LoginLog, { foreignKey: "organizacao_id" });
 LoginLog.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
@@ -441,4 +449,5 @@ module.exports = {
   MarketingPublicacao,
   UnidadeNegocio,
   PedidoDemonstracao,
+  Subscricao,
 };
