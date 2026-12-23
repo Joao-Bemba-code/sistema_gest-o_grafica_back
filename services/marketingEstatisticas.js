@@ -1,6 +1,8 @@
 // Estatísticas das publicações nas redes sociais.
 // Usa as APIs oficiais: Meta Graph API (Facebook e Instagram) e TikTok Display API.
-// As credenciais ficam em backend_sg_grafica/.env:
+// As credenciais são as da organização (Configurações > Redes Sociais), guardadas
+// cifradas na base de dados. Se a organização não tiver chaves, usa-se o .env
+// como recurso de compatibilidade:
 //   META_ACCESS_TOKEN  - token de acesso da Página de Facebook (com read_insights)
 //   IG_USER_ID         - ID da conta profissional do Instagram ligada à Página
 //   TIKTOK_ACCESS_TOKEN - token da conta do TikTok (escopo video.list)
@@ -20,6 +22,12 @@ async function pedirJSON(url, opcoes = {}) {
   }
   if (!resp.ok) {
     const msg = (dados && (dados.error?.message || dados.error_description)) || `HTTP ${resp.status}`;
+    // A Meta devolve o código 200 quando bloqueia a app ou a conta de developer.
+    if (dados?.error?.code === 200 || /API access blocked|Cannot call API for app/i.test(msg)) {
+      throw new Error(
+        "A Meta bloqueou o acesso da app ao Facebook (erro 200). Entre em developers.facebook.com com a conta dona da app, resolva o bloqueio e gere um novo token. Enquanto isso, preencha as Visualizações e Visualizadores à mão na publicação."
+      );
+    }
     throw new Error(msg);
   }
   return dados || {};
@@ -40,13 +48,15 @@ function detectarPlataforma(link) {
 /* ── Facebook ────────────────────────────────────────────────────── */
 
 // A Página dona do token (o token é um Page access token: /me devolve a Página).
-let paginaDoToken = null;
+// A cache é por token: cada organização tem a sua Página.
+const paginasPorToken = new Map();
 async function obterPagina(token) {
-  if (paginaDoToken) return paginaDoToken;
+  if (paginasPorToken.has(token)) return paginasPorToken.get(token);
   const r = await pedirJSON(`${GRAPH}/me?fields=id,name&access_token=${encodeURIComponent(token)}`);
   if (!r.id) throw new Error("O token do Facebook não devolve a Página.");
-  paginaDoToken = { id: r.id, nome: r.name };
-  return paginaDoToken;
+  const pagina = { id: r.id, nome: r.name };
+  paginasPorToken.set(token, pagina);
+  return pagina;
 }
 
 function idPostDoLink(link) {
@@ -102,10 +112,9 @@ async function idDoPostFacebook(link, token) {
   throw new Error("Publicação não encontrada na Página do Facebook ligada. Só é possível ler dados das publicações da própria Página.");
 }
 
-async function estatisticasFacebook(link) {
-  const token = process.env.META_ACCESS_TOKEN;
+async function estatisticasFacebook(link, token) {
   if (!token) {
-    throw new Error("Falta configurar META_ACCESS_TOKEN no ficheiro .env (Page access token do Facebook).");
+    throw new Error("Falta a chave do Facebook. Abra Configurações > Redes Sociais e insira o Page access token da sua Página.");
   }
   const id = await idDoPostFacebook(link, token);
   const r = { visualizacoes: null, visualizadores: null, gostos: null, comentarios: null, partilhas: null };
@@ -177,11 +186,9 @@ function shortcodeInstagram(link) {
   }
 }
 
-async function estatisticasInstagram(link) {
-  const token = process.env.META_ACCESS_TOKEN;
-  const igUser = process.env.IG_USER_ID;
+async function estatisticasInstagram(link, token, igUser) {
   if (!token || !igUser) {
-    throw new Error("Falta configurar META_ACCESS_TOKEN e IG_USER_ID no ficheiro backend_sg_grafica/.env.");
+    throw new Error("Falta a chave do Instagram. Abra Configurações > Redes Sociais e insira o token da Meta e o ID da conta do Instagram.");
   }
   const shortcode = shortcodeInstagram(link);
   if (!shortcode) throw new Error("O link não parece ser de uma publicação do Instagram.");
@@ -244,10 +251,9 @@ async function idVideoTikTok(link) {
   }
 }
 
-async function estatisticasTikTok(link) {
-  const token = process.env.TIKTOK_ACCESS_TOKEN;
+async function estatisticasTikTok(link, token) {
   if (!token) {
-    throw new Error("Falta configurar TIKTOK_ACCESS_TOKEN no ficheiro backend_sg_grafica/.env (token da conta do TikTok com o escopo video.list).");
+    throw new Error("Falta a chave do TikTok. Abra Configurações > Redes Sociais e insira o token da conta do TikTok (escopo video.list).");
   }
   const id = await idVideoTikTok(link);
   if (!id) throw new Error("Não foi possível obter o ID do vídeo a partir deste link do TikTok.");
@@ -274,14 +280,19 @@ async function estatisticasTikTok(link) {
 
 /* ── Entrada principal ───────────────────────────────────────────── */
 
-async function obterEstatisticas(link, plataformaInformada) {
+// credenciais: { metaToken, igUser, tiktokToken } da organização. Sem chaves na
+// organização, usa-se o .env (instalações antigas com uma só empresa).
+async function obterEstatisticas(link, plataformaInformada, credenciais = {}) {
   const texto = String(link || "").trim();
   if (!texto) throw new Error("Preencha o link da publicação antes de atualizar as estatísticas.");
   if (!/^https?:\/\//i.test(texto)) throw new Error("O link deve começar por https://");
+  const metaToken = credenciais.metaToken || process.env.META_ACCESS_TOKEN;
+  const igUser = credenciais.igUser || process.env.IG_USER_ID;
+  const tiktokToken = credenciais.tiktokToken || process.env.TIKTOK_ACCESS_TOKEN;
   const plataforma = detectarPlataforma(texto) || plataformaInformada;
-  if (plataforma === "facebook") return estatisticasFacebook(texto);
-  if (plataforma === "instagram") return estatisticasInstagram(texto);
-  if (plataforma === "tiktok") return estatisticasTikTok(texto);
+  if (plataforma === "facebook") return estatisticasFacebook(texto, metaToken);
+  if (plataforma === "instagram") return estatisticasInstagram(texto, metaToken, igUser);
+  if (plataforma === "tiktok") return estatisticasTikTok(texto, tiktokToken);
   throw new Error("Actualização automática só disponível para links do Facebook, Instagram e TikTok.");
 }
 

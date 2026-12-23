@@ -38,4 +38,8 @@ router.put("/publicacoes/:id", editar, MarketingController.atualizarPublicacao);
 router.post("/publicacoes/:id/anular", editar, MarketingController.anularPublicacao);
 router.post("/publicacoes/:id/estatisticas", editar, MarketingController.sincronizarEstatisticasPublicacao);
 
+// Chaves de acesso às redes sociais da própria organização.
+router.get("/configuracoes", ver, MarketingController.buscarConfiguracaoMarketing);
+router.put("/configuracoes", editar, MarketingController.guardarConfiguracaoMarketing);
+
 module.exports = router;
