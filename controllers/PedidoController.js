@@ -503,13 +503,26 @@ exports.cancelar = async (req, res) => {
     });
     if (!pedido) return res.status(404).json({ erro: "Pedido não encontrado" });
     if (pedido.estado === "recebido") {
-      return res.status(422).json({ erro: "Não é possível cancelar um pedido já recebido" });
+      return res.status(422).json({ erro: "Não é possível anular um pedido já recebido" });
+    }
+    if (Number(pedido.valor_pago) > 0) {
+      return res.status(422).json({ erro: "Não é possível anular um pedido com pagamentos registados" });
     }
     await pedido.update({ estado: "cancelado" });
+    // Liberta a cotação de origem para poder ser convertida noutra compra.
+    if (pedido.cotacao_id) {
+      try {
+        const { Cotacao } = require("../models");
+        await Cotacao.update(
+          { estado: "selecionada", pedido_id: null },
+          { where: { id: pedido.cotacao_id, organizacao_id: req.organizacao_id } }
+        );
+      } catch (_) {}
+    }
     return res.json(serializar(pedido));
   } catch (e) {
-    console.error("Erro ao cancelar pedido:", e);
-    return res.status(500).json({ erro: "Erro ao cancelar pedido" });
+    console.error("Erro ao anular pedido:", e);
+    return res.status(500).json({ erro: "Erro ao anular pedido" });
   }
 };
 
@@ -848,13 +861,26 @@ exports.cancelar = async (req, res) => {
     });
     if (!pedido) return res.status(404).json({ erro: "Pedido não encontrado" });
     if (pedido.estado === "recebido") {
-      return res.status(422).json({ erro: "Não é possível cancelar um pedido já recebido" });
+      return res.status(422).json({ erro: "Não é possível anular um pedido já recebido" });
+    }
+    if (Number(pedido.valor_pago) > 0) {
+      return res.status(422).json({ erro: "Não é possível anular um pedido com pagamentos registados" });
     }
     await pedido.update({ estado: "cancelado" });
+    // Liberta a cotação de origem para poder ser convertida noutra compra.
+    if (pedido.cotacao_id) {
+      try {
+        const { Cotacao } = require("../models");
+        await Cotacao.update(
+          { estado: "selecionada", pedido_id: null },
+          { where: { id: pedido.cotacao_id, organizacao_id: req.organizacao_id } }
+        );
+      } catch (_) {}
+    }
     return res.json(serializar(pedido));
   } catch (e) {
-    console.error("Erro ao cancelar pedido:", e);
-    return res.status(500).json({ erro: "Erro ao cancelar pedido" });
+    console.error("Erro ao anular pedido:", e);
+    return res.status(500).json({ erro: "Erro ao anular pedido" });
   }
 };
 

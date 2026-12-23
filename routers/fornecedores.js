@@ -1,12 +1,13 @@
 const router = require("express").Router();
 const FornecedorController = require("../controllers/FornecedorController");
 const auth = require("../protect/auth");
-const requirePermissao = require("../protect/perm");
+const { requireQualquerPermissao } = require("../protect/perm");
 
 router.use(auth);
 
-router.get("/", requirePermissao("estoque", "ver"), FornecedorController.listar);
-router.post("/", requirePermissao("estoque", "criar"), FornecedorController.criar);
-router.delete("/:id", requirePermissao("estoque", "eliminar"), FornecedorController.remover);
+// Cadastro de fornecedores é partilhado entre Stock e Compras.
+router.get("/", requireQualquerPermissao([["estoque", "ver"], ["compras", "ver"]]), FornecedorController.listar);
+router.post("/", requireQualquerPermissao([["estoque", "criar"], ["compras", "criar"]]), FornecedorController.criar);
+router.delete("/:id", requireQualquerPermissao([["estoque", "eliminar"], ["compras", "eliminar"]]), FornecedorController.remover);
 
 module.exports = router;

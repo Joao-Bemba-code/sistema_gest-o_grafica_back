@@ -1,5 +1,12 @@
 const { Cliente, ClienteDocumento, Auditoria, Usuario } = require("../models");
 const auditoria = require("../services/auditoria");
+const { pode } = require("../services/permissoes");
+
+// Quem só tem acesso ao módulo Compras (sem Comercial nem Relatórios) apenas
+// pode ver/gerir fornecedores; clientes continuam reservados ao Comercial.
+function soFornecedores(usuario) {
+  return !pode(usuario, "comercial", "ver") && !pode(usuario, "relatorios", "ver");
+}
 
 // Tipo devolvido ao browser derivado da extensão guardada, nunca do mimetype
 // enviado pelo cliente (que permitia servir HTML como se fosse PDF).
@@ -71,7 +78,13 @@ exports.listar = async (req, res) => {
   try {
     const { tipo, busca } = req.query;
     const where = { organizacao_id: req.organizacao_id };
-    if (tipo) where.tipo = tipo;
+    if (soFornecedores(req.usuario)) {
+      // Só fornecedores: quem pedir clientes (ex.: ecrãs de vendas) recebe lista vazia.
+      if (tipo && tipo !== "fornecedor") return res.json([]);
+      where.tipo = "fornecedor";
+    } else if (tipo) {
+      where.tipo = tipo;
+    }
     if (busca) {
       const { Op } = require("sequelize");
       where[Op.or] = [
@@ -114,6 +127,9 @@ exports.buscarPorId = async (req, res) => {
       where: { id: req.params.id, organizacao_id: req.organizacao_id },
     });
     if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
+    if (soFornecedores(req.usuario) && cliente.tipo !== "fornecedor") {
+      return res.status(403).json({ erro: "Acesso negado: só fornecedores." });
+    }
     return res.json(serializar(cliente));
   } catch (e) {
     return res.status(500).json({ erro: "Erro ao buscar cliente" });
@@ -133,7 +149,9 @@ function validarFornecedor(dados, atual) {
 
 exports.criar = async (req, res) => {
   try {
-    const dados = normalizarDados(req.body);
+    // Sem permissão do Comercial para criar, só pode registar fornecedores.
+    const body = pode(req.usuario, "comercial", "criar") ? req.body : { ...req.body, tipo: "fornecedor" };
+    const dados = normalizarDados(body);
     const invalido = validarFornecedor(dados, null);
     if (invalido) return res.status(422).json({ erro: invalido });
     const cliente = await Cliente.create({ ...dados, organizacao_id: req.organizacao_id });
@@ -159,7 +177,12 @@ exports.atualizar = async (req, res) => {
       where: { id: req.params.id, organizacao_id: req.organizacao_id },
     });
     if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
-    const dados = normalizarDados(req.body);
+    const podeComercial = pode(req.usuario, "comercial", "editar");
+    if (!podeComercial && cliente.tipo !== "fornecedor") {
+      return res.status(403).json({ erro: "Acesso negado: só fornecedores." });
+    }
+    const body = podeComercial ? req.body : { ...req.body, tipo: "fornecedor" };
+    const dados = normalizarDados(body);
     const invalido = validarFornecedor(dados, cliente);
     if (invalido) return res.status(422).json({ erro: invalido });
     // Compara com os valores anteriores para descrever o que mudou no histórico.
@@ -203,6 +226,9 @@ exports.anular = async (req, res) => {
       where: { id: req.params.id, organizacao_id: req.organizacao_id },
     });
     if (!cliente) return res.status(404).json({ erro: "Cliente não encontrado" });
+    if (!pode(req.usuario, "comercial", "editar") && cliente.tipo !== "fornecedor") {
+      return res.status(403).json({ erro: "Acesso negado: só fornecedores." });
+    }
     const motivo = req.body?.motivo ? String(req.body.motivo).trim() : "";
     if (!motivo) return res.status(400).json({ erro: "Indique o motivo da anulação" });
     if (cliente.anulado) return res.status(400).json({ erro: "Este cliente já está anulado" });

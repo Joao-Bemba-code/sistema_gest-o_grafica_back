@@ -13,7 +13,9 @@ const PEDIDOS_EDITAR = [["estoque", "editar"], ["compras", "editar"]];
 // rejeita e quem cancela, sem ter de dar edição total das encomendas.
 const PEDIDOS_APROVAR = [["compras", "aprovar"], ["estoque", "aprovar"]];
 const PEDIDOS_REJEITAR = [["compras", "rejeitar"], ["estoque", "rejeitar"]];
-const PEDIDOS_CANCELAR = [["compras", "cancelar"], ["estoque", "cancelar"]];
+// Anular uma compra registada com dados errados também é permitido a quem
+// cria/edita compras, além de quem tem a ação específica de cancelar.
+const PEDIDOS_CANCELAR = [["compras", "cancelar"], ["estoque", "cancelar"], ["compras", "criar"], ["compras", "editar"]];
 
 router.get("/", requireQualquerPermissao(PEDIDOS_VER), PedidoController.listar);
 router.post("/", requireQualquerPermissao(PEDIDOS_CRIAR), PedidoController.criar);
