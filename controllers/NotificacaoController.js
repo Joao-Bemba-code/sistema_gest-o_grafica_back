@@ -1,5 +1,22 @@
 const { Op } = require("sequelize");
 const { Notificacao } = require("../models");
+const { pode } = require("../services/permissoes");
+
+// Cada tipo de notificação pertence a um módulo. Só chegam ao utilizador as
+// notificações dos módulos que ele pode ver (perfil ou permissões próprias).
+// O tipo "sistema" é para todos.
+const MODULOS_POR_TIPO = {
+  estoque: ["estoque"],
+  producao: ["producao"],
+  comercial: ["comercial", "faturacao"],
+  sistema: [],
+};
+
+function tiposPermitidos(usuario) {
+  return Object.entries(MODULOS_POR_TIPO)
+    .filter(([, modulos]) => modulos.length === 0 || modulos.some((m) => pode(usuario, m, "ver")))
+    .map(([tipo]) => tipo);
+}
 
 // Uma notificação pode ser da organização (usuario_id nulo) ou dirigida a um
 // utilizador específico (ex.: pedido de crédito enviado só à Administração).
@@ -28,7 +45,11 @@ function linkParaAprovacao(n) {
 exports.listar = async (req, res) => {
   try {
     const { limite = 30, apenas_nao_lidas } = req.query;
-    const where = { organizacao_id: req.organizacao_id, ...escopoUtilizador(req) };
+    const where = {
+      organizacao_id: req.organizacao_id,
+      ...escopoUtilizador(req),
+      tipo: { [Op.in]: tiposPermitidos(req.usuario) },
+    };
     if (apenas_nao_lidas === "true") where.lida = false;
     const registos = await Notificacao.findAll({
       where,
@@ -61,7 +82,14 @@ exports.marcarTodasLidas = async (req, res) => {
   try {
     await Notificacao.update(
       { lida: true },
-      { where: { organizacao_id: req.organizacao_id, lida: false, ...escopoUtilizador(req) } }
+      {
+        where: {
+          organizacao_id: req.organizacao_id,
+          lida: false,
+          ...escopoUtilizador(req),
+          tipo: { [Op.in]: tiposPermitidos(req.usuario) },
+        },
+      }
     );
     return res.json({ mensagem: "Todas as notificações marcadas como lidas" });
   } catch (e) {
