@@ -150,12 +150,10 @@ exports.perfil = async (req, res) => {
 
 exports.registrar = async (req, res) => {
   try {
-    // Registo público fechado por omissão em produção. Só é aberto com
-    // SIGRAF_REGISTRO_PUBLICO=true (onboarding controlado); fora de produção
-    // continua aberto salvo configuração explícita em contrário.
-    const registoPublico =
-      process.env.SIGRAF_REGISTRO_PUBLICO === "true" ||
-      (process.env.NODE_ENV !== "production" && process.env.SIGRAF_REGISTRO_PUBLICO !== "false");
+    // Registo público fechado por omissão em qualquer ambiente. As contas são
+    // criadas no painel de suporte; só abre com SIGRAF_REGISTRO_PUBLICO=true
+    // quando houver um onboarding controlado explícito.
+    const registoPublico = process.env.SIGRAF_REGISTRO_PUBLICO === "true";
     if (!registoPublico) {
       return res.status(403).json({
         erro: "O registo público está desativado. Contacte o suporte para criar a sua conta.",
