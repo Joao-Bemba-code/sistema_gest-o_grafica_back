@@ -32,6 +32,7 @@ router.put("/usuarios/:id", SuporteController.atualizarUsuario);
 router.get("/acessos", SuporteController.listarAcessos);
 router.get("/auditoria", SuporteController.listarAuditoria);
 router.get("/pedidos-demonstracao", SuporteController.listarPedidosDemonstracao);
+router.post("/pedidos-demonstracao/:id/converter", SuporteController.converterPedidoDemonstracao);
 
 router.get("/planos", PlanoController.listar);
 router.post("/planos", PlanoController.criar);

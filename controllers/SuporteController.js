@@ -61,7 +61,7 @@ function erroComStatus(mensagem, status) {
   return e;
 }
 
-async function criarUsuarioDeOrg(organizacaoId, dados) {
+async function criarUsuarioDeOrg(organizacaoId, dados, opcoes = {}) {
   const { nome, email, senha, perfil, funcao, permissoes } = dados;
   if (!nome || !String(nome).trim() || !email || !String(email).trim()) {
     throw erroComStatus("Nome e email do utilizador são obrigatórios", 422);
@@ -69,7 +69,7 @@ async function criarUsuarioDeOrg(organizacaoId, dados) {
   if (perfil !== undefined && !perfilValido(perfil)) {
     throw erroComStatus("Perfil inválido", 422);
   }
-  const existe = await Usuario.findOne({ where: { email } });
+  const existe = await Usuario.findOne({ where: { email }, transaction: opcoes.transaction });
   if (existe) throw erroComStatus("Já existe um utilizador com este email", 409);
   const hash = await bcrypt.hash(senha, 10);
   return Usuario.create({
@@ -80,7 +80,7 @@ async function criarUsuarioDeOrg(organizacaoId, dados) {
     perfil: perfil || "producao",
     funcao: funcao || perfil || "operador",
     permissoes: permissoes || null,
-  });
+  }, opcoes.transaction ? { transaction: opcoes.transaction } : undefined);
 }
 
 exports.login = async (req, res) => {
@@ -603,6 +603,7 @@ exports.listarPedidosDemonstracao = async (req, res) => {
         consentimento: p.consentimento,
         estado: p.estado,
         origem: p.origem,
+        organizacao_id: p.organizacao_id ?? null,
         criado_em: p.createdAt ?? null,
       })),
       total,
@@ -613,6 +614,129 @@ exports.listarPedidosDemonstracao = async (req, res) => {
   } catch (e) {
     console.error("Erro ao listar pedidos de demonstração (suporte):", e);
     return res.status(500).json({ erro: "Erro ao listar pedidos de demonstração" });
+  }
+};
+
+// POST /api/suporte/pedidos-demonstracao/:id/converter
+// Cria a organização e o administrador a partir de um pedido de demonstração.
+// A senha é gerada automaticamente e devolvida uma única vez nesta resposta
+// (não há envio de email configurado; o suporte entrega-a ao cliente).
+exports.converterPedidoDemonstracao = async (req, res) => {
+  let t = null;
+  try {
+    const body = req.body || {};
+    t = await sequelize.transaction();
+
+    const pedido = await PedidoDemonstracao.findByPk(req.params.id, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    if (!pedido) {
+      await t.rollback();
+      t = null;
+      return res.status(404).json({ erro: "Pedido não encontrado" });
+    }
+    const estado = String(pedido.estado || "").toLowerCase();
+    if (estado === "convertido" || pedido.organizacao_id) {
+      await t.rollback();
+      t = null;
+      return res.status(409).json({ erro: "Este pedido já foi convertido em conta." });
+    }
+    if (estado === "fechado") {
+      await t.rollback();
+      t = null;
+      return res.status(400).json({ erro: "Este pedido está fechado. Reabra-o antes de criar a conta." });
+    }
+
+    let planoId = null;
+    let plano = null;
+    if (body.plano_id !== undefined && body.plano_id !== null && body.plano_id !== "") {
+      planoId = parseInt(body.plano_id, 10);
+      plano = Number.isFinite(planoId)
+        ? await Plano.findOne({ where: { id: planoId, activo: true }, transaction: t })
+        : null;
+      if (!plano) {
+        await t.rollback();
+        t = null;
+        return res.status(422).json({ erro: "Plano inválido ou indisponível." });
+      }
+    }
+
+    const nomeOrganizacao = String(body.nome_organizacao || pedido.empresa || "").trim().slice(0, 200);
+    if (nomeOrganizacao.length < 2) {
+      await t.rollback();
+      t = null;
+      return res.status(422).json({ erro: "Indique o nome da organização." });
+    }
+    const emailAdmin = String(body.email_admin || pedido.email || "").trim().toLowerCase().slice(0, 100);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailAdmin)) {
+      await t.rollback();
+      t = null;
+      return res.status(422).json({ erro: "Indique um e-mail válido para o administrador." });
+    }
+    const nomeAdmin = String(body.nome_admin || pedido.nome || "Administrador").trim().slice(0, 150) || "Administrador";
+
+    if (await Usuario.findOne({ where: { email: emailAdmin }, transaction: t })) {
+      await t.rollback();
+      t = null;
+      return res.status(409).json({ erro: "Já existe uma conta com este e-mail." });
+    }
+    if (await Organizacao.findOne({ where: { nome: nomeOrganizacao }, transaction: t })) {
+      await t.rollback();
+      t = null;
+      return res.status(409).json({ erro: "Já existe uma organização com este nome." });
+    }
+
+    const senha = gerarSenha(12);
+    const org = await Organizacao.create({
+      nome: nomeOrganizacao,
+      email: emailAdmin,
+      telefone: String(pedido.telefone || "").trim().slice(0, 20) || null,
+      plano_id: planoId,
+      ativo: true,
+    }, { transaction: t });
+
+    const admin = await criarUsuarioDeOrg(org.id, {
+      nome: nomeAdmin,
+      email: emailAdmin,
+      senha,
+      perfil: "admin",
+      funcao: "admin",
+    }, { transaction: t });
+
+    await pedido.update({ estado: "convertido", organizacao_id: org.id }, { transaction: t });
+    await t.commit();
+    t = null;
+
+    await suporteAuditoria.registar(
+      req,
+      "converter_pedido_demonstracao",
+      { tipo: "pedido_demonstracao", id: pedido.id },
+      {
+        organizacao_id: org.id,
+        organizacao: org.nome,
+        plano_id: planoId,
+        plano: plano?.nome || null,
+        admin_email: admin.email,
+        senha_gerada: true,
+      }
+    );
+
+    return res.status(201).json({
+      mensagem: "Conta criada com sucesso.",
+      pedido_id: pedido.id,
+      organizacao: { id: org.id, nome: org.nome, plano_id: org.plano_id },
+      administrador: { id: admin.id, nome: admin.nome, email: admin.email },
+      credenciais: { email: admin.email, senha, gerada: true },
+    });
+  } catch (e) {
+    if (t) await t.rollback().catch(() => {});
+    if (e.status) return res.status(e.status).json({ erro: e.message });
+    if (e.name === "SequelizeUniqueConstraintError") {
+      return res.status(409).json({ erro: "Já existe uma conta ou organização com estes dados." });
+    }
+    console.error("Erro ao converter pedido de demonstração:", e);
+    return res.status(500).json({ erro: "Erro ao criar a conta do cliente" });
   }
 };
 
