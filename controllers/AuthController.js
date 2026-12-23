@@ -1,7 +1,8 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
-const { Usuario, Organizacao } = require("../models");
+const { Usuario, Organizacao, Plano } = require("../models");
+const { modulosDoPlano } = require("../services/permissoes");
 const { registarFalha, limparFalhas } = require("../protect/loginLimit");
 const loginLog = require("../services/loginLog");
 const { COOKIE_SESSAO, tokenDoPedido } = require("../protect/auth");
@@ -45,6 +46,19 @@ function semSenha(usuario) {
   return dados;
 }
 
+// Inclui na resposta os módulos permitidos pelo plano da organização.
+function comModulosDoPlano(usuario) {
+  return {
+    ...semSenha(usuario),
+    modulos_plano: modulosDoPlano(usuario.Organizacao?.plano?.modulos),
+  };
+}
+
+const INCLUDE_ORGANIZACAO_PLANO = {
+  model: Organizacao,
+  include: [{ model: Plano, as: "plano", attributes: ["id", "nome", "modulos"] }],
+};
+
 function emailValido(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ""));
 }
@@ -57,7 +71,7 @@ exports.login = async (req, res) => {
     }
     const ip = req.ip;
     const userAgent = req.headers?.["user-agent"] || null;
-    const usuario = await Usuario.findOne({ where: { email }, include: [Organizacao] });
+    const usuario = await Usuario.findOne({ where: { email }, include: [INCLUDE_ORGANIZACAO_PLANO] });
 
     // Resposta igual para conta inexistente, inativa ou senha errada: não se
     // revela quais emails existem no sistema (enumeração de contas).
@@ -97,7 +111,7 @@ exports.login = async (req, res) => {
     // Sessão principal via cookie HttpOnly; o token no corpo mantém-se apenas
     // como reserva para ambientes locais onde o browser não envia o cookie.
     res.cookie(COOKIE_SESSAO, token, COOKIE_OPTS());
-    return res.json({ token, usuario: semSenha(usuario) });
+    return res.json({ token, usuario: comModulosDoPlano(usuario) });
   } catch (e) {
     // Sem o erro nos logs do servidor (Render) um 500 no login era impossível
     // de diagnosticar: ficava só "Erro interno no servidor".
@@ -126,9 +140,9 @@ exports.perfil = async (req, res) => {
   try {
     const usuario = await Usuario.findByPk(req.usuario.id, {
       attributes: { exclude: ["senha", "pin_hash"] },
-      include: [Organizacao],
+      include: [INCLUDE_ORGANIZACAO_PLANO],
     });
-    return res.json(usuario);
+    return res.json(comModulosDoPlano(usuario));
   } catch (e) {
     return res.status(500).json({ erro: "Erro interno no servidor" });
   }

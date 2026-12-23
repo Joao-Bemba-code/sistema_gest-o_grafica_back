@@ -152,12 +152,34 @@ function permissoesDoUsuario(usuario) {
   return algumModuloVisivel ? efetivas : perfil;
 }
 
+// Normaliza a lista de módulos de um plano. `null`/inválido significa que o
+// plano não restringe módulos (todas as permissões do utilizador valem).
+function modulosDoPlano(valor) {
+  if (valor === null || valor === undefined) return null;
+  let lista = valor;
+  if (typeof lista === "string") {
+    try { lista = JSON.parse(lista); } catch { return null; }
+  }
+  if (!Array.isArray(lista)) return null;
+  return lista.filter((m) => typeof m === "string" && MODULOS.includes(m));
+}
+
+// Módulos permitidos ao utilizador (do plano da organização, quando definido).
+function planoPermite(usuario, modulo) {
+  if (!usuario) return false;
+  const modulos = usuario.modulos_plano;
+  if (modulos === null || modulos === undefined) return true;
+  if (!Array.isArray(modulos)) return true;
+  return modulos.includes(modulo);
+}
+
 // Verifica se o utilizador tem uma ação num módulo.
 function pode(usuario, modulo, acao) {
   if (!usuario) return false;
+  if (!planoPermite(usuario, modulo)) return false;
   if (usuario.perfil === "admin") return true;
   const permissoes = permissoesDoUsuario(usuario);
   return !!(permissoes && permissoes[modulo] && permissoes[modulo][acao]);
 }
 
-module.exports = { MODULOS, ACOES, PERFIS, permissoesDoUsuario, pode };
+module.exports = { MODULOS, ACOES, PERFIS, permissoesDoUsuario, modulosDoPlano, pode };

@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
-const { Usuario } = require("../models");
+const { Usuario, Organizacao, Plano } = require("../models");
+const { modulosDoPlano } = require("../services/permissoes");
 const { estaRevogado } = require("./tokenRevogados");
 
 const COOKIE_SESSAO = "sigraf_token";
@@ -35,7 +36,15 @@ module.exports = async (req, res, next) => {
     if (estaRevogado(decoded.jti)) {
       return res.status(401).json({ erro: "Sessão terminada. Entre novamente." });
     }
-    const usuario = await Usuario.findByPk(decoded.id, { attributes: { exclude: ["senha", "pin_hash"] } });
+    const usuario = await Usuario.findByPk(decoded.id, {
+      attributes: { exclude: ["senha", "pin_hash"] },
+      include: [
+        {
+          model: Organizacao,
+          include: [{ model: Plano, as: "plano", attributes: ["id", "nome", "modulos"] }],
+        },
+      ],
+    });
     if (!usuario || !usuario.ativo) {
       return res.status(401).json({ erro: "Usuário inválido ou inativo" });
     }
@@ -44,6 +53,8 @@ module.exports = async (req, res, next) => {
     if (Number(decoded.tv || 0) !== Number(usuario.token_version || 0)) {
       return res.status(401).json({ erro: "Sessão expirada. Entre novamente." });
     }
+    // Módulos permitidos pelo plano da organização (null = sem restrição).
+    usuario.modulos_plano = modulosDoPlano(usuario.Organizacao?.plano?.modulos);
     req.usuario = usuario;
     req.organizacao_id = usuario.organizacao_id;
     next();

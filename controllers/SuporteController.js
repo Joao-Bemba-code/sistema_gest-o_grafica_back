@@ -2,7 +2,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const { Op, fn, col, literal } = require("sequelize");
-const { SuporteUsuario, Organizacao, Usuario, LoginLog, SuporteAuditoria, PedidoDemonstracao } = require("../models");
+const { sequelize, SuporteUsuario, Organizacao, Plano, Usuario, LoginLog, SuporteAuditoria, PedidoDemonstracao } = require("../models");
 const loginLog = require("../services/loginLog");
 const suporteAuditoria = require("../services/suporteAuditoria");
 const { registarFalha, limparFalhas } = require("../protect/loginLimit");
@@ -299,6 +299,7 @@ exports.listarOrganizacoes = async (req, res) => {
     const total = await Organizacao.count({ where });
     const orgs = await Organizacao.findAll({
       where,
+      include: [{ model: Plano, as: "plano", attributes: ["id", "nome"] }],
       order: [["nome", "ASC"]],
       offset,
       limit: limite,
@@ -331,6 +332,7 @@ exports.listarOrganizacoes = async (req, res) => {
     return res.json({
       itens: orgs.map((o) => ({
         ...o.toJSON(),
+        plano_nome: o.plano?.nome || null,
         utilizadores: mapaTotais[o.id] || 0,
         ultimoAcesso: mapaUltimos[o.id] || null,
       })),
@@ -347,11 +349,17 @@ exports.listarOrganizacoes = async (req, res) => {
 
 exports.criarOrganizacao = async (req, res) => {
   try {
-    const { nome, sigla, nif, email, telefone, endereco, website, admin } = req.body || {};
+    const { nome, sigla, nif, email, telefone, endereco, website, plano_id, admin } = req.body || {};
     if (!nome || !String(nome).trim()) {
       return res.status(422).json({ erro: "O nome da organização é obrigatório" });
     }
-    const org = await Organizacao.create({ nome, sigla, nif, email, telefone, endereco, website });
+    let planoId = null;
+    if (plano_id !== undefined && plano_id !== null && plano_id !== "") {
+      planoId = parseInt(plano_id, 10);
+      const plano = Number.isFinite(planoId) ? await Plano.findByPk(planoId) : null;
+      if (!plano) return res.status(422).json({ erro: "Plano inválido." });
+    }
+    const org = await Organizacao.create({ nome, sigla, nif, email, telefone, endereco, website, plano_id: planoId });
     const resposta = { organizacao: org.toJSON() };
     if (admin && (admin.nome || admin.email)) {
       const senhaGerada = admin.senha || gerarSenha();
@@ -373,7 +381,9 @@ exports.criarOrganizacao = async (req, res) => {
 
 exports.obterOrganizacao = async (req, res) => {
   try {
-    const org = await Organizacao.findByPk(req.params.id);
+    const org = await Organizacao.findByPk(req.params.id, {
+      include: [{ model: Plano, as: "plano", attributes: ["id", "nome", "preco_mensal"] }],
+    });
     if (!org) return res.status(404).json({ erro: "Organização não encontrada" });
     const [utilizadores, ultimoAcesso, totalAcessos] = await Promise.all([
       Usuario.count({ where: { organizacao_id: org.id } }),
@@ -391,8 +401,19 @@ exports.atualizarOrganizacao = async (req, res) => {
   try {
     const org = await Organizacao.findByPk(req.params.id);
     if (!org) return res.status(404).json({ erro: "Organização não encontrada" });
-    const { nome, sigla, nif, email, telefone, endereco, website, ativo } = req.body || {};
+    const { nome, sigla, nif, email, telefone, endereco, website, ativo, plano_id } = req.body || {};
     const alterados = [];
+    if (plano_id !== undefined) {
+      if (plano_id === null || plano_id === "") {
+        org.plano_id = null;
+      } else {
+        const planoId = parseInt(plano_id, 10);
+        const plano = Number.isFinite(planoId) ? await Plano.findByPk(planoId) : null;
+        if (!plano) return res.status(422).json({ erro: "Plano inválido." });
+        org.plano_id = planoId;
+      }
+      alterados.push("plano_id");
+    }
     if (nome !== undefined) { org.nome = nome; alterados.push("nome"); }
     if (sigla !== undefined) { org.sigla = sigla; alterados.push("sigla"); }
     if (nif !== undefined) { org.nif = nif; alterados.push("nif"); }

@@ -16,6 +16,8 @@ const Organizacao = sequelize.define("organizacao", {
   banco_iban: { type: DataTypes.STRING(50) },
   banco_conta: { type: DataTypes.STRING(50) },
   valor_hora_servicos: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0, comment: "Valor por hora único aplicado aos serviços" },
+  // Plano comercial escolhido no painel de suporte (opcional).
+  plano_id: { type: DataTypes.INTEGER, allowNull: true },
   ativo: { type: DataTypes.BOOLEAN, defaultValue: true },
 });
 

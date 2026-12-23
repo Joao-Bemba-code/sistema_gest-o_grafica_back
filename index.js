@@ -35,6 +35,10 @@ const HOST = process.env.HOST || "0.0.0.0";
   const { garantirContaSuporteInicial } = require("./services/bootstrapSuporte");
   await garantirContaSuporteInicial();
 
+  // Garante os planos comerciais iniciais (só quando ainda não existe nenhum).
+  const { garantirPlanosIniciais } = require("./services/bootstrapPlanos");
+  await garantirPlanosIniciais();
+
   const { inicializarSincronizacao } = require("./services/sincronizacao");
   await inicializarSincronizacao();
   const { iniciarPollingAGT } = require("./services/agtPolling");

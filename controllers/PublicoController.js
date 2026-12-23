@@ -1,4 +1,4 @@
-const { PedidoDemonstracao } = require("../models");
+const { PedidoDemonstracao, Plano } = require("../models");
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -57,5 +57,41 @@ exports.criarPedidoDemonstracao = async (req, res) => {
   } catch (e) {
     console.error("Erro ao registar pedido de demonstração:", e);
     return res.status(500).json({ erro: "Não foi possível enviar o pedido. Tente novamente." });
+  }
+};
+
+// GET /api/publico/planos
+// Planos activos mostrados na landing page (editados no painel de suporte).
+exports.listarPlanos = async (req, res) => {
+  try {
+    const planos = await Plano.findAll({
+      where: { activo: true },
+      order: [["preco_mensal", "ASC"], ["nome", "ASC"]],
+    });
+
+    const dados = planos
+      .filter((p) => !/teste|demonstra/i.test(String(p.nome || "")))
+      .map((p) => {
+        let feats = p.funcionalidades;
+        if (typeof feats === "string") {
+          try { feats = JSON.parse(feats); } catch { feats = []; }
+        }
+        return {
+          id: p.id,
+          nome: p.nome,
+          subtitulo: p.subtitulo || "",
+          descricao: p.descricao || "",
+          preco_mensal: Number(p.preco_mensal) || 0,
+          duracao_dias: p.duracao_dias,
+          max_utilizadores: p.max_utilizadores,
+          funcionalidades: Array.isArray(feats) ? feats : [],
+          destaque: p.destaque === true,
+        };
+      });
+
+    return res.status(200).json({ dados });
+  } catch (e) {
+    console.error("Erro ao listar planos públicos:", e);
+    return res.status(500).json({ erro: "Não foi possível carregar os planos." });
   }
 };

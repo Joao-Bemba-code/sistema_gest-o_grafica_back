@@ -12,6 +12,8 @@ const PedidoDemonstracao = sequelize.define("pedido_demonstracao", {
   consentimento: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   estado: { type: DataTypes.STRING(30), allowNull: false, defaultValue: "novo" },
   origem: { type: DataTypes.STRING(100), defaultValue: "landing" },
+  // Organização criada quando o pedido é convertido em conta de cliente.
+  organizacao_id: { type: DataTypes.INTEGER, allowNull: true },
 });
 
 module.exports = PedidoDemonstracao;

@@ -9,6 +9,7 @@ const limiteDemonstracao = limitar({
   janelaMs: 15 * 60 * 1000,
 });
 
+router.get("/planos", PublicoController.listarPlanos);
 router.post("/demonstracao", limiteDemonstracao, PublicoController.criarPedidoDemonstracao);
 
 module.exports = router;
