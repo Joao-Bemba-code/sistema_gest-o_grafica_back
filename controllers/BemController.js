@@ -60,6 +60,18 @@ exports.criar = async (req, res) => {
     if (dados.categoria && typeof dados.categoria === "string") {
       dados.categoria = dados.categoria.trim().toUpperCase();
     }
+    // Campos obrigatórios do cadastro do bem.
+    if (!dados.nome || !String(dados.nome).trim()) {
+      return res.status(400).json({ erro: "Descrição do bem é obrigatória" });
+    }
+    if (!dados.categoria || !String(dados.categoria).trim()) {
+      return res.status(400).json({ erro: "Categoria é obrigatória" });
+    }
+    if (!dados.unidade_setor || !String(dados.unidade_setor).trim()) {
+      return res.status(400).json({ erro: "Unidade/Setor é obrigatório" });
+    }
+    if (typeof dados.unidade_setor === "string") dados.unidade_setor = dados.unidade_setor.trim();
+    if (typeof dados.localizacao === "string") dados.localizacao = dados.localizacao.trim();
     if (!dados.codigo || !String(dados.codigo).trim()) {
       dados.codigo = await gerarCodigoBem(req.organizacao_id, dados.categoria);
     }
@@ -79,6 +91,14 @@ exports.atualizar = async (req, res) => {
     const dados = { ...req.body };
     if (dados.categoria && typeof dados.categoria === "string") {
       dados.categoria = dados.categoria.trim().toUpperCase();
+    }
+    if (typeof dados.unidade_setor === "string") dados.unidade_setor = dados.unidade_setor.trim();
+    if (typeof dados.localizacao === "string") dados.localizacao = dados.localizacao.trim();
+    if (Object.prototype.hasOwnProperty.call(dados, "unidade_setor") && !String(dados.unidade_setor || "").trim()) {
+      return res.status(400).json({ erro: "Unidade/Setor é obrigatório" });
+    }
+    if (Object.prototype.hasOwnProperty.call(dados, "nome") && !String(dados.nome || "").trim()) {
+      return res.status(400).json({ erro: "Descrição do bem é obrigatória" });
     }
     await bem.update(dados);
     return res.json(bem);

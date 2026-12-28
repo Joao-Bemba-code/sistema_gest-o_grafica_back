@@ -160,11 +160,15 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("bem", "tipo", "VARCHAR(100) NULL");
 
   // IdentificaÃ§Ã£o tÃ©cnica e documental do bem (PAT-FIC-001) e guarda (PAT-TER-001).
+  await adicionar("bem", "marca", "VARCHAR(100) NULL");
+  await adicionar("bem", "modelo", "VARCHAR(100) NULL");
+  await adicionar("bem", "ano_fabrico", "INT NULL");
   await adicionar("bem", "numero_serie", "VARCHAR(100) NULL");
   await adicionar("bem", "fornecedor", "VARCHAR(200) NULL");
   await adicionar("bem", "referencia_oc", "VARCHAR(30) NULL");
   await adicionar("bem", "garantia_ate", "DATE NULL");
   await adicionar("bem", "responsavel_guarda", "VARCHAR(200) NULL");
+  await adicionar("bem", "unidade_setor", "VARCHAR(100) NULL");
 
   // Estado do bem: acrescenta 'avariado' ao ENUM.
   const bemEstRef = await sequelize.query(
@@ -372,6 +376,15 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("pedido", "cotacao_id", "INT NULL");
   await adicionar("pedido", "moeda", "VARCHAR(5) NOT NULL DEFAULT 'AOA'");
   await adicionar("pedido", "cambio", "DECIMAL(14,4) NOT NULL DEFAULT 1");
+
+  // Ficha de Requisição Interna de Compra (CMP-REQ-001): setor, prioridade,
+  // justificativa, quadro de cotações e dados de stock por item.
+  await adicionar("pedido", "setor_solicitante", "VARCHAR(150) NULL");
+  await adicionar("pedido", "prioridade", "VARCHAR(20) NOT NULL DEFAULT 'normal'");
+  await adicionar("pedido", "justificativa", "TEXT NULL");
+  await adicionar("pedido", "cotacoes", "JSON NULL");
+  await adicionar("pedido_item", "stock_atual", "DECIMAL(12,2) NOT NULL DEFAULT 0");
+  await adicionar("pedido_item", "data_necessaria", "DATE NULL");
 
   // AlÃ§adas de compras, cotaÃ§Ãµes e anti-fracionamento (manual GK-CP-MCP-001/2026).
   await adicionar("sistema", "compras_exige_aprovacao", "TINYINT(1) NOT NULL DEFAULT 1");

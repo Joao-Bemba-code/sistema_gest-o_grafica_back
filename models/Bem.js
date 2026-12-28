@@ -15,6 +15,9 @@ const Bem = sequelize.define("bem", {
   valor_aquisicao: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   data_aquisicao: { type: DataTypes.DATEONLY },
   // Identificação técnica e documental do bem (ficha PAT-FIC-001).
+  marca: { type: DataTypes.STRING(100) },
+  modelo: { type: DataTypes.STRING(100) },
+  ano_fabrico: { type: DataTypes.INTEGER },
   numero_serie: { type: DataTypes.STRING(100) },
   fornecedor: { type: DataTypes.STRING(200) },
   referencia_oc: { type: DataTypes.STRING(30) },
@@ -26,6 +29,8 @@ const Bem = sequelize.define("bem", {
     defaultValue: "ativo",
   },
   localizacao: { type: DataTypes.STRING(100) },
+  // Unidade / Setor a que o bem está afecto (distinto da localização física).
+  unidade_setor: { type: DataTypes.STRING(100) },
   observacoes: { type: DataTypes.TEXT },
   deleted: { type: DataTypes.BOOLEAN, defaultValue: false },
   deletedAt: { type: DataTypes.DATE, allowNull: true },

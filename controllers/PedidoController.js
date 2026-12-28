@@ -3,6 +3,7 @@ const { Op, Transaction } = require("sequelize");
 const notificacoesService = require("../services/notificacoes");
 
 const ESTADOS = ["pendente", "aprovado", "enviado", "recebido", "rejeitado", "cancelado"];
+const PRIORIDADES = ["normal", "urgente", "reposicao"];
 const METODOS_PAGAMENTO = ["dinheiro", "transferencia", "deposito", "ordem_saida", "multicaixa", "referencia", "cheque", "tpa"];
 
 function parseNum(v) {
@@ -53,9 +54,28 @@ function normalizarItens(itens, materiaisPorId) {
         quantidade,
         preco_unit: precoUnit,
         total: Number((quantidade * precoUnit).toFixed(2)),
+        stock_atual: parseNum(mat.quantidade != null ? mat.quantidade : i.stock_atual),
+        data_necessaria: i.data_necessaria || null,
       };
     })
     .filter((i) => i.material_nome && i.quantidade > 0);
+}
+
+// Quadro comparativo de cotações (CMP-REQ-001): guarda só as linhas com fornecedor.
+function normalizarCotacoes(cotacoes) {
+  if (!Array.isArray(cotacoes)) return null;
+  const linhas = cotacoes
+    .map((c, idx) => ({
+      ordem: idx + 1,
+      fornecedor_id: c.fornecedor_id || null,
+      fornecedor: String(c.fornecedor || c.fornecedor_nome || "").trim(),
+      valor_total: parseNum(c.valor_total),
+      prazo_entrega: String(c.prazo_entrega || "").trim(),
+      condicao_pagamento: String(c.condicao_pagamento || "").trim(),
+      selecionada: !!c.selecionada,
+    }))
+    .filter((c) => c.fornecedor);
+  return linhas.length ? linhas : null;
 }
 
 // Um pagamento de fornecedor gera uma saída na Tesouraria e baixa o saldo da
@@ -120,6 +140,8 @@ function serializar(p) {
     preco_unit: Number(i.preco_unit) || 0,
     total: Number(i.total) || 0,
     quantidade_recebida: Number(i.quantidade_recebida) || 0,
+    stock_atual: Number(i.stock_atual) || 0,
+    data_necessaria: i.data_necessaria || null,
   }));
   return {
     id: p.id,
@@ -131,6 +153,14 @@ function serializar(p) {
     estado: p.estado,
     observacoes: p.observacoes,
     solicitado_por: p.solicitado_por,
+    setor_solicitante: p.setor_solicitante || "",
+    prioridade: p.prioridade || "normal",
+    justificativa: p.justificativa || "",
+    cotacoes: (() => {
+      let c = p.cotacoes;
+      if (typeof c === "string") { try { c = JSON.parse(c); } catch (_) { c = null; } }
+      return Array.isArray(c) ? c : [];
+    })(),
     aprovado_por: p.aprovado_por,
     data_aprovacao: p.data_aprovacao,
     aprovacao_nivel: p.aprovacao_nivel || null,
@@ -294,6 +324,7 @@ exports.criar = async (req, res) => {
       fornecedor_id, fornecedor_nome, itens, observacoes, solicitado_por, data_pedido,
       forma_pagamento, data_vencimento, metodo_pagamento, conta_bancaria_id,
       compra_direta, cotacao_id, moeda, cambio,
+      setor_solicitante, prioridade, justificativa, cotacoes,
     } = req.body;
     if (!fornecedor_nome || !String(fornecedor_nome).trim()) {
       await t.rollback();
@@ -347,6 +378,8 @@ exports.criar = async (req, res) => {
             quantidade: q,
             preco_unit: pu,
             total: Number((q * pu).toFixed(2)),
+            stock_atual: parseNum(mat?.quantidade != null ? mat.quantidade : i.stock_atual),
+            data_necessaria: i.data_necessaria || null,
           };
         })
         .filter((i) => i.quantidade > 0 && i.material_nome);
@@ -415,6 +448,11 @@ exports.criar = async (req, res) => {
         importacao,
         observacoes: observacoes || null,
         solicitado_por: solicitado_por || null,
+        setor_solicitante: String(setor_solicitante || "").trim() || null,
+        prioridade: PRIORIDADES.includes(String(prioridade || "").toLowerCase())
+          ? String(prioridade).toLowerCase() : "normal",
+        justificativa: String(justificativa || "").trim() || null,
+        cotacoes: normalizarCotacoes(cotacoes),
         data_pedido: data_pedido || new Date(),
         data_envio: null,
         data_aprovacao: criarComoAprovado ? new Date() : null,

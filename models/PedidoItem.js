@@ -12,6 +12,9 @@ const PedidoItem = sequelize.define("pedido_item", {
   preco_unit: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   total: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
   quantidade_recebida: { type: DataTypes.DECIMAL(12, 2), defaultValue: 0 },
+  // Stock no momento do pedido e data em que o material é necessário (CMP-REQ-001).
+  stock_atual: { type: DataTypes.DECIMAL(12, 2), defaultValue: 0 },
+  data_necessaria: { type: DataTypes.DATEONLY },
   deleted: { type: DataTypes.BOOLEAN, defaultValue: false },
   deletedAt: { type: DataTypes.DATE, allowNull: true },
 }, {

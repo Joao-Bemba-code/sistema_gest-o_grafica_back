@@ -10,6 +10,12 @@ const Pedido = sequelize.define("pedido", {
   estado: { type: DataTypes.STRING(20), defaultValue: "enviado" },
   observacoes: { type: DataTypes.TEXT },
   solicitado_por: { type: DataTypes.STRING(200) },
+  // Ficha de Requisição Interna de Compra (CMP-REQ-001): setor que pede,
+  // prioridade do pedido e quadro comparativo de cotações da área de compras.
+  setor_solicitante: { type: DataTypes.STRING(150) },
+  prioridade: { type: DataTypes.STRING(20), defaultValue: "normal" },
+  justificativa: { type: DataTypes.TEXT },
+  cotacoes: { type: DataTypes.JSON },
   aprovado_por: { type: DataTypes.STRING(200) },
   data_aprovacao: { type: DataTypes.DATE },
   // Instância que aprovou a encomenda: "compras" (alçada autónoma) ou

@@ -147,6 +147,12 @@ function permissoesDoUsuario(usuario) {
     });
     if (efetivas[m].ver) algumModuloVisivel = true;
   });
+  // Quem pode criar/editar/eliminar num módulo tem de poder consultar o que
+  // registou: permissões personalizadas antigas com `ver: false` e `criar: true`
+  // faziam a listagem devolver 403 e o ecrã ficar vazio sem aviso.
+  MODULOS.forEach((m) => {
+    if (["criar", "editar", "eliminar"].some((a) => efetivas[m][a])) efetivas[m].ver = true;
+  });
   // Permissões personalizadas que não dão acesso a nenhum módulo (objeto vazio
   // ou dados antigos gravados todos a false) são ignoradas: volta ao perfil.
   return algumModuloVisivel ? efetivas : perfil;
