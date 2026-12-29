@@ -18,6 +18,7 @@ const PEDIDOS_REJEITAR = [["compras", "rejeitar"], ["estoque", "rejeitar"]];
 const PEDIDOS_CANCELAR = [["compras", "cancelar"], ["estoque", "cancelar"], ["compras", "criar"], ["compras", "editar"]];
 
 router.get("/", requireQualquerPermissao(PEDIDOS_VER), PedidoController.listar);
+router.get("/parametros", requireQualquerPermissao(PEDIDOS_VER), PedidoController.parametros);
 router.post("/", requireQualquerPermissao(PEDIDOS_CRIAR), PedidoController.criar);
 router.get("/:id", requireQualquerPermissao(PEDIDOS_VER), PedidoController.buscarPorId);
 router.post("/:id/cancelar", requireQualquerPermissao(PEDIDOS_CANCELAR), PedidoController.cancelar);
@@ -25,6 +26,15 @@ router.post("/:id/aprovar", requireQualquerPermissao(PEDIDOS_APROVAR), PedidoCon
 router.post("/:id/rejeitar", requireQualquerPermissao(PEDIDOS_REJEITAR), PedidoController.rejeitar);
 router.post("/:id/enviar", requireQualquerPermissao(PEDIDOS_EDITAR), PedidoController.enviar);
 router.post("/:id/receber", requireQualquerPermissao(PEDIDOS_EDITAR), PedidoController.receber);
-router.post("/:id/pagar", requireQualquerPermissao(PEDIDOS_EDITAR), PedidoController.pagar);
+// O pagamento de encomendas é do Financeiro (Tesouraria): não basta editar compras.
+const PEDIDOS_PAGAR = [
+  ["tesouraria", "criar"],
+  ["tesouraria", "editar"],
+  ["tesouraria", "aprovar"],
+  ["financeiro", "criar"],
+  ["financeiro", "editar"],
+];
+router.post("/:id/pagar", requireQualquerPermissao(PEDIDOS_PAGAR), PedidoController.pagar);
+router.post("/:id/estornar-pagamento", requireQualquerPermissao(PEDIDOS_PAGAR), PedidoController.estornarPagamento);
 
 module.exports = router;

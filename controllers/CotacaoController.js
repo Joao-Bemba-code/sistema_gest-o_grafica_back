@@ -1,4 +1,4 @@
-﻿const { Cotacao, CotacaoAnexo, Pedido, Sequencia } = require("../models");
+﻿const { Cotacao, CotacaoAnexo, Pedido, Sequencia, Sistema } = require("../models");
 const { sequelize } = require("../models");
 
 const ESTADOS = ["pendente", "selecionada", "rejeitada", "comprada"];
@@ -74,7 +74,14 @@ exports.listar = async (req, res) => {
       include: [{ model: CotacaoAnexo, as: "anexos", required: false, attributes: { exclude: ["conteudo"] } }],
       order: [["createdAt", "DESC"]],
     });
-    return res.json(lista.map((c) => serializar(c)));
+    // Limite de aprovação da Direção (alçada configurada em Configurações).
+    const sistema = await Sistema.findOne({ where: { organizacao_id: req.organizacao_id } });
+    const limiteDirecao = Number(sistema?.compras_alcada_valor_superior) || Number(sistema?.compras_alcada_valor) || 200000;
+    return res.json(lista.map((c) => {
+      const item = serializar(c);
+      item.exige_aprovacao = Number(item.valor_total) > limiteDirecao;
+      return item;
+    }));
   } catch (e) {
     console.error("Erro ao listar cotações:", e);
     return res.status(500).json({ erro: "Erro ao listar cotações" });

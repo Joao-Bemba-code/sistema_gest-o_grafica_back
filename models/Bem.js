@@ -31,6 +31,18 @@ const Bem = sequelize.define("bem", {
   localizacao: { type: DataTypes.STRING(100) },
   // Unidade / Setor a que o bem está afecto (distinto da localização física).
   unidade_setor: { type: DataTypes.STRING(100) },
+  // Titularidade: bem próprio da empresa ou de terceiro (alugado, cedido, etc.).
+  propriedade: {
+    type: DataTypes.ENUM("proprio", "terceiro", "estado"),
+    defaultValue: "proprio",
+  },
+  // Nome do proprietário/entidade quando o bem é de terceiro.
+  proprietario: { type: DataTypes.STRING(200) },
+  // Posse actual: na empresa, com colaborador ou com terceiro.
+  posse: {
+    type: DataTypes.ENUM("empresa", "colaborador", "terceiro"),
+    defaultValue: "empresa",
+  },
   observacoes: { type: DataTypes.TEXT },
   deleted: { type: DataTypes.BOOLEAN, defaultValue: false },
   deletedAt: { type: DataTypes.DATE, allowNull: true },

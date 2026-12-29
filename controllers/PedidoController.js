@@ -1,6 +1,7 @@
 const { sequelize, Pedido, PedidoItem, Material, MovimentoEstoque, Sequencia, Sistema, TesourariaMovimento, ContaBancaria, Cliente } = require("../models");
 const { Op, Transaction } = require("sequelize");
 const notificacoesService = require("../services/notificacoes");
+const auditoria = require("../services/auditoria");
 
 const ESTADOS = ["pendente", "aprovado", "enviado", "recebido", "rejeitado", "cancelado"];
 const PRIORIDADES = ["normal", "urgente", "reposicao"];
@@ -80,7 +81,8 @@ function normalizarCotacoes(cotacoes) {
 
 // Um pagamento de fornecedor gera uma saída na Tesouraria e baixa o saldo da
 // conta indicada. Chamado tanto no pagamento à vista como no crédito.
-async function lancarPagamento({ pedido, req, t, valor, contaId, metodo, dataPagamento, observacoes }) {
+async function lancarPagamento({ pedido, req, t, valor, contaId, metodo, dataPagamento, observacoes, referenciaDocumento }) {
+  const refDoc = String(referenciaDocumento || "").trim().slice(0, 100);
   const movimento = await TesourariaMovimento.create(
     {
       organizacao_id: req.organizacao_id,
@@ -91,11 +93,12 @@ async function lancarPagamento({ pedido, req, t, valor, contaId, metodo, dataPag
       valor,
       data_movimento: dataPagamento,
       hora_movimento: new Date().toTimeString().split(" ")[0],
-      referencia: String(pedido.numero),
+      referencia: refDoc || String(pedido.numero),
       referencia_tipo: "outro",
       referencia_id: pedido.id,
       conta_bancaria_id: contaId || null,
       metodo_pagamento: metodo,
+      comprovativo: refDoc || null,
       estado: "confirmado",
       observacoes: observacoes || `Pagamento da encomenda ${pedido.numero} (pedido #${pedido.id})`,
     },
@@ -156,6 +159,7 @@ function serializar(p) {
     setor_solicitante: p.setor_solicitante || "",
     prioridade: p.prioridade || "normal",
     justificativa: p.justificativa || "",
+    cotado_por: p.cotado_por || "",
     cotacoes: (() => {
       let c = p.cotacoes;
       if (typeof c === "string") { try { c = JSON.parse(c); } catch (_) { c = null; } }
@@ -215,12 +219,29 @@ async function fornecedorExigeImportacao({ organizacao_id, fornecedor_id, fornec
 function parametrosAlcada(sistema) {
   const alcada = sistema ? Number(sistema.compras_alcada_valor) || 0 : 200000;
   const superior = sistema ? Number(sistema.compras_alcada_valor_superior) || 0 : 200000;
+  // Acima de `cotacoesAcima` (50.000 Kz por omissão) exige-se `minCotacoes`
+  // (3 por omissão) cotações formais no quadro comparativo.
+  const minCotacoes = sistema ? Math.floor(Number(sistema.compras_min_cotacoes)) || 0 : 3;
+  const cotacoesAcima = sistema ? Number(sistema.compras_cotacoes_acima) || 0 : 50000;
   return {
     exigeAprovacao: sistema ? !!sistema.compras_exige_aprovacao : true,
     alcada,
     limiteDirecao: superior > 0 ? superior : alcada,
+    minCotacoes,
+    cotacoesAcima,
   };
 }
+
+// Parâmetros de alçada e de cotações obrigatórias usados pelo ecrã de compras.
+exports.parametros = async (req, res) => {
+  try {
+    const sistema = await Sistema.findOne({ where: { organizacao_id: req.organizacao_id } });
+    return res.json(parametrosAlcada(sistema));
+  } catch (e) {
+    console.error("Erro ao obter parâmetros de compras:", e);
+    return res.status(500).json({ erro: "Erro ao obter os parâmetros de compras" });
+  }
+};
 
 function inicioDoMes(data = new Date()) {
   const d = new Date(data);
@@ -289,11 +310,18 @@ exports.listar = async (req, res) => {
       Sistema.findOne({ where: { organizacao_id: req.organizacao_id } }),
     ]);
     const { limiteDirecao } = parametrosAlcada(sistema);
+    const contas = await ContaBancaria.findAll({
+      where: { organizacao_id: req.organizacao_id },
+      attributes: ["id", "banco_nome", "numero_conta"],
+    });
+    const contaPorId = new Map(contas.map((c) => [Number(c.id), c]));
     return res.json(
       pedidos.map((p) => {
         const item = serializar(p);
         item.exige_direcao = item.fracionamento_suspeito
           || (limiteDirecao > 0 && item.total > limiteDirecao);
+        const conta = item.conta_bancaria_id ? contaPorId.get(Number(item.conta_bancaria_id)) : null;
+        item.conta_bancaria_nome = conta ? conta.banco_nome : null;
         return item;
       })
     );
@@ -310,7 +338,14 @@ exports.buscarPorId = async (req, res) => {
       include: [{ model: PedidoItem, required: false }],
     });
     if (!pedido) return res.status(404).json({ erro: "Pedido não encontrado" });
-    return res.json(serializar(pedido));
+    const item = serializar(pedido);
+    if (item.conta_bancaria_id) {
+      const conta = await ContaBancaria.findOne({
+        where: { id: item.conta_bancaria_id, organizacao_id: req.organizacao_id },
+      });
+      item.conta_bancaria_nome = conta ? conta.banco_nome : null;
+    }
+    return res.json(item);
   } catch (e) {
     console.error("Erro ao buscar pedido:", e);
     return res.status(500).json({ erro: "Erro ao buscar pedido" });
@@ -324,7 +359,7 @@ exports.criar = async (req, res) => {
       fornecedor_id, fornecedor_nome, itens, observacoes, solicitado_por, data_pedido,
       forma_pagamento, data_vencimento, metodo_pagamento, conta_bancaria_id,
       compra_direta, cotacao_id, moeda, cambio,
-      setor_solicitante, prioridade, justificativa, cotacoes,
+      setor_solicitante, prioridade, justificativa, cotacoes, cotado_por,
     } = req.body;
     if (!fornecedor_nome || !String(fornecedor_nome).trim()) {
       await t.rollback();
@@ -410,7 +445,24 @@ exports.criar = async (req, res) => {
     // Um utilizador com permissão de aprovar transforma-a em OC (aprovada) e depois envia.
     // Alçada/anti-fracionamento determinam se a aprovação exige Direção/Administração.
     const sistema = await Sistema.findOne({ where: { organizacao_id: req.organizacao_id } });
-    const { exigeAprovacao, alcada, limiteDirecao } = parametrosAlcada(sistema);
+    const { exigeAprovacao, alcada, limiteDirecao, minCotacoes, cotacoesAcima } = parametrosAlcada(sistema);
+    // Regra do manual: acima de `cotacoesAcima` (50.000 Kz por omissão) a
+    // compra exige o mínimo de cotações formais e uma cotação selecionada.
+    // Compra direta e importação não seguem esta regra.
+    const cotacoesNormalizadas = normalizarCotacoes(cotacoes);
+    if (!compraDireta && !importacao && cotacoesAcima > 0 && minCotacoes > 0 && total > cotacoesAcima) {
+      const preenchidas = (cotacoesNormalizadas || []).length;
+      if (preenchidas < minCotacoes) {
+        await t.rollback();
+        return res.status(422).json({
+          erro: `Compras acima de ${Number(cotacoesAcima).toLocaleString("pt-AO")} Kz exigem pelo menos ${minCotacoes} cotações no quadro comparativo (tem ${preenchidas}).`,
+        });
+      }
+      if (!(cotacoesNormalizadas || []).some((c) => c.selecionada)) {
+        await t.rollback();
+        return res.status(422).json({ erro: "Marque a cotação selecionada (a escolhida) no quadro comparativo." });
+      }
+    }
     let somaMesFornecedor = 0;
     if (exigeAprovacao) {
       somaMesFornecedor = await somaMensalFornecedor({
@@ -452,7 +504,8 @@ exports.criar = async (req, res) => {
         prioridade: PRIORIDADES.includes(String(prioridade || "").toLowerCase())
           ? String(prioridade).toLowerCase() : "normal",
         justificativa: String(justificativa || "").trim() || null,
-        cotacoes: normalizarCotacoes(cotacoes),
+        cotado_por: String(cotado_por || "").trim().slice(0, 200) || null,
+        cotacoes: cotacoesNormalizadas,
         data_pedido: data_pedido || new Date(),
         data_envio: null,
         data_aprovacao: criarComoAprovado ? new Date() : null,
@@ -544,365 +597,7 @@ exports.cancelar = async (req, res) => {
       return res.status(422).json({ erro: "Não é possível anular um pedido já recebido" });
     }
     if (Number(pedido.valor_pago) > 0) {
-      return res.status(422).json({ erro: "Não é possível anular um pedido com pagamentos registados" });
-    }
-    await pedido.update({ estado: "cancelado" });
-    // Liberta a cotação de origem para poder ser convertida noutra compra.
-    if (pedido.cotacao_id) {
-      try {
-        const { Cotacao } = require("../models");
-        await Cotacao.update(
-          { estado: "selecionada", pedido_id: null },
-          { where: { id: pedido.cotacao_id, organizacao_id: req.organizacao_id } }
-        );
-      } catch (_) {}
-    }
-    return res.json(serializar(pedido));
-  } catch (e) {
-    console.error("Erro ao anular pedido:", e);
-    return res.status(500).json({ erro: "Erro ao anular pedido" });
-  }
-};
-
-// Aprovação por alçada. A encomenda está "pendente" até ser aprovada; acima do
-// limiar superior (ou com fracionamento sinalizado) a aprovação só pode ser
-// dada pela Administração/Gestão (Direção).
-exports.aprovar = async (req, res) => {
-  try {
-    const pedido = await Pedido.findOne({
-      where: { id: req.params.id, organizacao_id: req.organizacao_id },
-      include: [{ model: PedidoItem, required: false }],
-    });
-    if (!pedido) return res.status(404).json({ erro: "Pedido não encontrado" });
-    if (pedido.estado !== "pendente") {
-      return res.status(422).json({ erro: `Só é possível aprovar encomendas pendentes (actual: ${pedido.estado})` });
-    }
-    const sistema = await Sistema.findOne({ where: { organizacao_id: req.organizacao_id } });
-    const { alcada, limiteDirecao } = parametrosAlcada(sistema);
-    const total = Number(pedido.total) || 0;
-    const exigeNivelSuperior = !!pedido.fracionamento_suspeito
-      || (limiteDirecao > 0 && total > limiteDirecao);
-    if (exigeNivelSuperior && !["admin", "gestao"].includes(req.usuario?.perfil)) {
-      const motivo = pedido.fracionamento_suspeito
-        ? `a soma mensal ao fornecedor ultrapassa a alçada de ${Number(alcada).toLocaleString("pt-AO")} Kz (regra anti-fracionamento)`
-        : `o valor ultrapassa a alçada de ${Number(limiteDirecao).toLocaleString("pt-AO")} Kz`;
-      return res.status(403).json({
-        erro: `Esta encomenda exige aprovação da Direção: ${motivo}. Só a Administração/Gestão pode aprovar.`,
-      });
-    }
-    const nivelAprovacao = exigeNivelSuperior ? "direcao" : "compras";
-    await pedido.update({
-      estado: "aprovado",
-      aprovado_por: req.usuario?.nome || null,
-      data_aprovacao: new Date(),
-      aprovacao_nivel: nivelAprovacao,
-      motivo_rejeicao: null,
-    });
-    try {
-      await notificacoesService.criar({
-        organizacaoId: req.organizacao_id,
-        tipo: "estoque",
-        nivel: "success",
-        icone: "verified",
-        titulo: `Compra ${pedido.numero} aprovada (OC)`,
-        descricao: `Aprovada por ${req.usuario?.nome || "Gestão"} (${nivelAprovacao === "direcao" ? "Direção" : "Compras"}). Pode enviar a Ordem de Compra ao fornecedor.`,
-        link: "/compras",
-        usuarioId: null,
-      });
-      if (pedido.usuario_id) {
-        await notificacoesService.criar({
-          organizacaoId: req.organizacao_id,
-          tipo: "estoque",
-          nivel: "success",
-          icone: "verified",
-          titulo: `A sua requisição ${pedido.numero} foi aprovada`,
-          descricao: "A compra foi aprovada. Já pode seguir para envio ao fornecedor/receção conforme o fluxo.",
-          link: "/compras",
-          usuarioId: pedido.usuario_id,
-        });
-      }
-    } catch (e) {
-      console.error("Erro ao notificar aprovação da compra:", e);
-    }
-    return res.json(serializar(pedido));
-  } catch (e) {
-    console.error("Erro ao aprovar pedido:", e);
-    return res.status(500).json({ erro: "Erro ao aprovar pedido" });
-  }
-};
-
-exports.rejeitar = async (req, res) => {
-  try {
-    const pedido = await Pedido.findOne({
-      where: { id: req.params.id, organizacao_id: req.organizacao_id },
-      include: [{ model: PedidoItem, required: false }],
-    });
-    if (!pedido) return res.status(404).json({ erro: "Pedido não encontrado" });
-    if (pedido.estado !== "pendente") {
-      return res.status(422).json({ erro: `Só é possível rejeitar encomendas pendentes (actual: ${pedido.estado})` });
-    }
-    const motivo = String(req.body?.motivo || "").trim();
-    if (!motivo) return res.status(422).json({ erro: "Indique o motivo da rejeição" });
-    await pedido.update({
-      estado: "rejeitado",
-      motivo_rejeicao: motivo.slice(0, 400),
-      aprovado_por: req.usuario?.nome || null,
-      data_aprovacao: new Date(),
-    });
-    try {
-      await notificacoesService.criar({
-        organizacaoId: req.organizacao_id,
-        tipo: "estoque",
-        nivel: "error",
-        icone: "cancel",
-        titulo: `Compra ${pedido.numero} rejeitada`,
-        descricao: `Rejeitada por ${req.usuario?.nome || "Gestão"}. Motivo: ${motivo.slice(0, 400)}.`,
-        link: "/compras",
-        usuarioId: null,
-      });
-      if (pedido.usuario_id) {
-        await notificacoesService.criar({
-          organizacaoId: req.organizacao_id,
-          tipo: "estoque",
-          nivel: "error",
-          icone: "cancel",
-          titulo: `A sua requisição ${pedido.numero} foi rejeitada`,
-          descricao: `Motivo: ${motivo.slice(0, 400)}`,
-          link: "/compras",
-          usuarioId: pedido.usuario_id,
-        });
-      }
-    } catch (e) {
-      console.error("Erro ao notificar rejeição da compra:", e);
-    }
-    const completo = await Pedido.findByPk(pedido.id, { include: [{ model: PedidoItem, required: false }] });
-    return res.json(serializar(completo));
-  } catch (e) {
-    console.error("Erro ao rejeitar pedido:", e);
-    return res.status(500).json({ erro: "Erro ao rejeitar pedido" });
-  }
-};
-
-// Encomendar = enviar ao fornecedor. Só é possível depois da aprovação.
-exports.enviar = async (req, res) => {
-  try {
-    const pedido = await Pedido.findOne({
-      where: { id: req.params.id, organizacao_id: req.organizacao_id },
-      include: [{ model: PedidoItem, required: false }],
-    });
-    if (!pedido) return res.status(404).json({ erro: "Pedido não encontrado" });
-    if (pedido.estado !== "aprovado") {
-      return res.status(422).json({ erro: "Só é possível encomendar ao fornecedor depois da aprovação" });
-    }
-    await pedido.update({ estado: "enviado", data_envio: new Date() });
-    try {
-      await notificacoesService.criar({
-        organizacaoId: req.organizacao_id,
-        tipo: "estoque",
-        nivel: "info",
-        icone: "local_shipping",
-        titulo: `Ordem de compra ${pedido.numero} enviada ao fornecedor`,
-        descricao: `A OC para ${pedido.fornecedor_nome || "fornecedor"} foi enviada. Aguarda receção/conferência.`,
-        link: "/compras",
-        usuarioId: null,
-      });
-      if (pedido.usuario_id) {
-        await notificacoesService.criar({
-          organizacaoId: req.organizacao_id,
-          tipo: "estoque",
-          nivel: "info",
-          icone: "local_shipping",
-          titulo: `A sua compra ${pedido.numero} foi enviada ao fornecedor`,
-          descricao: "A Ordem de Compra foi enviada ao fornecedor.",
-          link: "/compras",
-          usuarioId: pedido.usuario_id,
-        });
-      }
-    } catch (e) { console.error("Erro ao notificar envio da OC:", e); }
-return res.json(serializar(pedido));
-  } catch (e) {
-    console.error("Erro ao enviar pedido:", e);
-    return res.status(500).json({ erro: "Erro ao enviar pedido" });
-  }
-};
-
-exports.receber = async (req, res) => {
-  const t = await sequelize.transaction();
-  try {
-    const pedido = await Pedido.findOne({
-      where: { id: req.params.id, organizacao_id: req.organizacao_id },
-      include: [{ model: PedidoItem, required: false }],
-      transaction: t,
-    });
-    if (!pedido) {
-      await t.rollback();
-      return res.status(404).json({ erro: "Pedido não encontrado" });
-    }
-    if (pedido.estado === "cancelado") {
-      await t.rollback();
-      return res.status(422).json({ erro: "Não é possível receber um pedido cancelado" });
-    }
-    if (pedido.estado !== "enviado") {
-      await t.rollback();
-      return res.status(422).json({ erro: "Só é possível receber encomendas enviadas ao fornecedor" });
-    }
-    const recebimentos = Array.isArray(req.body?.itens) ? req.body.itens : [];
-    if (!recebimentos.length) {
-      await t.rollback();
-      return res.status(422).json({ erro: "Informe os itens a receber" });
-    }
-    const itens = pedido.pedido_items || [];
-    let recebeuAlgo = false;
-    let completo = true;
-    for (const r of recebimentos) {
-      const item = itens.find((i) => i.id === Number(r.id));
-      if (!item) continue;
-      const novo = parseNum(r.quantidade);
-      if (!novo || novo <= 0) continue;
-      const jaRecebido = parseFloat(item.quantidade_recebida) || 0;
-      const limite = parseFloat(item.quantidade) || 0;
-      const aceite = Math.min(novo, Math.max(0, limite - jaRecebido));
-      if (aceite <= 0) continue;
-      const material = await Material.findOne({
-        where: { id: item.material_id, organizacao_id: req.organizacao_id },
-        transaction: t,
-      });
-      // Compra direta (serviço/sem stock) ou item sem material: regista receção sem movimentar stock.
-      if (!pedido.compra_direta && item.material_id && material) {
-        await material.update({ quantidade: parseFloat(material.quantidade) + aceite }, { transaction: t });
-        await MovimentoEstoque.create(
-          {
-            organizacao_id: req.organizacao_id,
-            material_id: item.material_id,
-            tipo: "entrada",
-            quantidade: aceite,
-            referencia_tipo: "pedido",
-            referencia_id: pedido.id,
-            lote: r.lote || null,
-            motivo: `Recebimento do pedido ${pedido.numero}`,
-            observacoes: null,
-            fornecedor_nome: pedido.fornecedor_nome,
-            solicitado_por: pedido.solicitado_por,
-            usuario_id: req.usuario.id,
-          },
-          { transaction: t }
-        );
-      }
-      await item.update({ quantidade_recebida: Number((jaRecebido + aceite).toFixed(2)) }, { transaction: t });
-      recebeuAlgo = true;
-    }
-    if (!recebeuAlgo) {
-      await t.rollback();
-      return res.status(422).json({ erro: "Nenhuma quantidade válida para receber" });
-    }
-    completo = itens.every((i) => (parseFloat(i.quantidade_recebida) || 0) >= (parseFloat(i.quantidade) || 0));
-    if (completo) {
-      await pedido.update({ estado: "recebido", data_recebimento: new Date() }, { transaction: t });
-    }
-    await t.commit();
-    const atualizado = await Pedido.findByPk(pedido.id, { include: [{ model: PedidoItem, required: false }] });
-    return res.json(serializar(atualizado));
-  } catch (e) {
-    await t.rollback();
-    console.error("Erro ao receber pedido:", e);
-    return res.status(500).json({ erro: "Erro ao receber pedido" });
-  }
-};
-
-// Pagamento posterior de uma compra a crédito. Lança a saída na tesouraria e
-// atualiza o saldo da conta; aceita pagamentos parciais.
-exports.pagar = async (req, res) => {
-  const t = await sequelize.transaction();
-  try {
-    const pedido = await Pedido.findOne({
-      where: { id: req.params.id, organizacao_id: req.organizacao_id },
-      include: [{ model: PedidoItem, required: false }],
-      transaction: t,
-    });
-    if (!pedido) {
-      await t.rollback();
-      return res.status(404).json({ erro: "Pedido não encontrado" });
-    }
-    if (pedido.estado === "cancelado") {
-      await t.rollback();
-      return res.status(422).json({ erro: "Não é possível pagar uma encomenda cancelada" });
-    }
-    if (pedido.estado === "pendente" || pedido.estado === "rejeitado") {
-      await t.rollback();
-      return res.status(422).json({ erro: "Só é possível registar pagamento após a compra ser aprovada" });
-    }
-    const saldo = Math.max(0, Number((Number(pedido.total || 0) - Number(pedido.valor_pago || 0)).toFixed(2)));
-    if (saldo <= 0.005) {
-      await t.rollback();
-      return res.status(422).json({ erro: "Esta encomenda já está totalmente paga" });
-    }
-
-    const valor = req.body.valor === undefined || req.body.valor === null || req.body.valor === ""
-      ? saldo
-      : Number(req.body.valor);
-    if (!(valor > 0)) {
-      await t.rollback();
-      return res.status(422).json({ erro: "O valor do pagamento deve ser maior que zero" });
-    }
-    if (valor > saldo + 0.005) {
-      await t.rollback();
-      return res.status(422).json({ erro: `O pagamento não pode ultrapassar ${saldo.toFixed(2)} Kz` });
-    }
-
-    const contaId = req.body.conta_bancaria_id || pedido.conta_bancaria_id || null;
-    if (contaId) {
-      const conta = await ContaBancaria.findOne({
-        where: { id: contaId, organizacao_id: req.organizacao_id },
-        transaction: t,
-      });
-      if (!conta) {
-        await t.rollback();
-        return res.status(422).json({ erro: "Conta bancária inválida" });
-      }
-    }
-    const metodo = METODOS_PAGAMENTO.includes(req.body.metodo_pagamento)
-      ? req.body.metodo_pagamento
-      : pedido.metodo_pagamento || "transferencia";
-    const dataPagamento = req.body.data_pagamento || hojeISO();
-
-    const movimento = await lancarPagamento({
-      pedido,
-      req,
-      t,
-      valor,
-      contaId,
-      metodo,
-      dataPagamento,
-      observacoes: req.body.observacoes
-        ? `Pagamento da encomenda ${pedido.numero} — ${String(req.body.observacoes).slice(0, 200)}`
-        : undefined,
-    });
-    await t.commit();
-
-    const atualizado = await Pedido.findByPk(pedido.id, { include: [{ model: PedidoItem, required: false }] });
-    return res.json({
-      pedido: serializar(atualizado),
-      movimento: { id: movimento.id, valor: Number(movimento.valor), tipo: movimento.tipo },
-      saldo: Math.max(0, Number((atualizado.total - atualizado.valor_pago).toFixed(2))),
-    });
-  } catch (e) {
-    await t.rollback();
-    console.error("Erro ao pagar encomenda:", e);
-    return res.status(500).json({ erro: "Erro ao registar o pagamento da encomenda" });
-  }
-};
-exports.cancelar = async (req, res) => {
-  try {
-    const pedido = await Pedido.findOne({
-      where: { id: req.params.id, organizacao_id: req.organizacao_id },
-      include: [{ model: PedidoItem, required: false }],
-    });
-    if (!pedido) return res.status(404).json({ erro: "Pedido não encontrado" });
-    if (pedido.estado === "recebido") {
-      return res.status(422).json({ erro: "Não é possível anular um pedido já recebido" });
-    }
-    if (Number(pedido.valor_pago) > 0) {
-      return res.status(422).json({ erro: "Não é possível anular um pedido com pagamentos registados" });
+      return res.status(422).json({ erro: "Esta encomenda tem pagamento registado. O Financeiro deve estornar o pagamento antes de anular a compra." });
     }
     await pedido.update({ estado: "cancelado" });
     // Liberta a cotação de origem para poder ser convertida noutra compra.
@@ -1052,9 +747,22 @@ exports.receber = async (req, res) => {
       await t.rollback();
       return res.status(422).json({ erro: "Não é possível receber um pedido cancelado" });
     }
-    if (pedido.estado !== "enviado") {
+    // A receção aceita encomendas aprovadas (a OC pode já ter sido entregue
+    // sem o registo de envio) e enviadas ao fornecedor.
+    if (!["aprovado", "enviado"].includes(pedido.estado)) {
       await t.rollback();
-      return res.status(422).json({ erro: "Só é possível receber encomendas enviadas ao fornecedor" });
+      return res.status(422).json({ erro: "Só é possível receber encomendas aprovadas ou enviadas ao fornecedor" });
+    }
+    // Só entra material no Stock depois do pagamento registado pelo Financeiro.
+    // Encomendas sem valor (importação) ficam fora desta regra.
+    const totalPedido = Number(pedido.total) || 0;
+    const valorPago = Number(pedido.valor_pago) || 0;
+    const emFalta = Number((totalPedido - valorPago).toFixed(2));
+    if (totalPedido > 0 && emFalta > 0.005) {
+      await t.rollback();
+      return res.status(422).json({
+        erro: `Esta encomenda ainda não está paga (falta ${emFalta.toLocaleString("pt-AO")} Kz). O pagamento é registado pelo Financeiro antes da entrada no Stock.`,
+      });
     }
     const recebimentos = Array.isArray(req.body?.itens) ? req.body.itens : [];
     if (!recebimentos.length) {
@@ -1107,7 +815,9 @@ exports.receber = async (req, res) => {
     }
     completo = itens.every((i) => (parseFloat(i.quantidade_recebida) || 0) >= (parseFloat(i.quantidade) || 0));
     if (completo) {
-      await pedido.update({ estado: "recebido", data_recebimento: new Date() }, { transaction: t });
+      const dadosRececao = { estado: "recebido", data_recebimento: new Date() };
+      if (!pedido.data_envio) dadosRececao.data_envio = new Date();
+      await pedido.update(dadosRececao, { transaction: t });
     }
     await t.commit();
     const atualizado = await Pedido.findByPk(pedido.id, { include: [{ model: PedidoItem, required: false }] });
@@ -1159,16 +869,24 @@ exports.pagar = async (req, res) => {
       return res.status(422).json({ erro: `O pagamento não pode ultrapassar ${saldo.toFixed(2)} Kz` });
     }
 
+    // O pagamento é registado pelo Financeiro e tem de indicar o banco/conta
+    // de onde sai o dinheiro, para refletir na Tesouraria e no saldo da conta.
     const contaId = req.body.conta_bancaria_id || pedido.conta_bancaria_id || null;
-    if (contaId) {
-      const conta = await ContaBancaria.findOne({
-        where: { id: contaId, organizacao_id: req.organizacao_id },
-        transaction: t,
-      });
-      if (!conta) {
-        await t.rollback();
-        return res.status(422).json({ erro: "Conta bancária inválida" });
-      }
+    if (!contaId) {
+      await t.rollback();
+      return res.status(422).json({ erro: "Escolha o banco/conta de onde sai o pagamento" });
+    }
+    const conta = await ContaBancaria.findOne({
+      where: { id: contaId, organizacao_id: req.organizacao_id },
+      transaction: t,
+    });
+    if (!conta) {
+      await t.rollback();
+      return res.status(422).json({ erro: "Conta bancária inválida" });
+    }
+    if (conta.ativo === false) {
+      await t.rollback();
+      return res.status(422).json({ erro: "A conta escolhida está inactiva. Escolha outra conta." });
     }
     const metodo = METODOS_PAGAMENTO.includes(req.body.metodo_pagamento)
       ? req.body.metodo_pagamento
@@ -1186,18 +904,100 @@ exports.pagar = async (req, res) => {
       observacoes: req.body.observacoes
         ? `Pagamento da encomenda ${pedido.numero} — ${String(req.body.observacoes).slice(0, 200)}`
         : undefined,
+      referenciaDocumento: req.body.referencia || req.body.referencia_documento || req.body.documento || "",
     });
     await t.commit();
 
     const atualizado = await Pedido.findByPk(pedido.id, { include: [{ model: PedidoItem, required: false }] });
+    const respostaPedido = serializar(atualizado);
+    respostaPedido.conta_bancaria_nome = conta.banco_nome || null;
     return res.json({
-      pedido: serializar(atualizado),
-      movimento: { id: movimento.id, valor: Number(movimento.valor), tipo: movimento.tipo },
+      pedido: respostaPedido,
+      movimento: { id: movimento.id, valor: Number(movimento.valor), tipo: movimento.tipo, referencia: movimento.referencia },
+      conta: { id: conta.id, banco_nome: conta.banco_nome, saldo_atual: Number(conta.saldo_atual) },
       saldo: Math.max(0, Number((atualizado.total - atualizado.valor_pago).toFixed(2))),
     });
   } catch (e) {
     await t.rollback();
     console.error("Erro ao pagar encomenda:", e);
     return res.status(500).json({ erro: "Erro ao registar o pagamento da encomenda" });
+  }
+};
+
+// Reversão do pagamento de uma encomenda (ação do Financeiro). Anula as saídas
+// lançadas na Tesouraria, repõe o saldo das contas e limpa o valor pago.
+exports.estornarPagamento = async (req, res) => {
+  const t = await sequelize.transaction();
+  try {
+    const pedido = await Pedido.findOne({
+      where: { id: req.params.id, organizacao_id: req.organizacao_id },
+      include: [{ model: PedidoItem, required: false }],
+      transaction: t,
+    });
+    if (!pedido) {
+      await t.rollback();
+      return res.status(404).json({ erro: "Pedido não encontrado" });
+    }
+    if (!(Number(pedido.valor_pago) > 0)) {
+      await t.rollback();
+      return res.status(422).json({ erro: "Esta encomenda não tem pagamento registado" });
+    }
+    const movimentos = await TesourariaMovimento.findAll({
+      where: {
+        organizacao_id: req.organizacao_id,
+        referencia_tipo: "outro",
+        referencia_id: pedido.id,
+        categoria: "compra",
+        tipo: "saida",
+        estado: "confirmado",
+      },
+      transaction: t,
+    });
+    const motivo = String(req.body?.motivo || "Estorno do pagamento da encomenda").trim().slice(0, 200);
+    for (const mov of movimentos) {
+      if (mov.conta_bancaria_id) {
+        const conta = await ContaBancaria.findOne({
+          where: { id: mov.conta_bancaria_id, organizacao_id: req.organizacao_id },
+          transaction: t,
+        });
+        if (conta) {
+          const novoSaldo = Number((Number(conta.saldo_atual || 0) + Number(mov.valor || 0)).toFixed(2));
+          await conta.update({ saldo_atual: novoSaldo }, { transaction: t });
+        }
+      }
+      await mov.update(
+        {
+          estado: "anulado",
+          anulado_por: req.usuario?.nome || null,
+          data_anulacao: new Date(),
+          motivo_anulacao: `${motivo} (encomenda ${pedido.numero})`,
+        },
+        { transaction: t }
+      );
+    }
+    await pedido.update(
+      { valor_pago: 0, data_pagamento: null, metodo_pagamento: null },
+      { transaction: t }
+    );
+    await t.commit();
+    try {
+      await auditoria.registrar({
+        req,
+        acao: "compras.estornar_pagamento",
+        alvoTipo: "pedido",
+        alvoId: pedido.id,
+        detalhe: { numero: pedido.numero, movimentos: movimentos.map((m) => m.id), motivo },
+      });
+    } catch (_) {}
+    const atualizado = await Pedido.findByPk(pedido.id, { include: [{ model: PedidoItem, required: false }] });
+    return res.json({
+      pedido: serializar(atualizado),
+      movimentos_anulados: movimentos.length,
+      saldo: Number(atualizado.total) || 0,
+    });
+  } catch (e) {
+    await t.rollback();
+    console.error("Erro ao estornar pagamento da encomenda:", e);
+    return res.status(500).json({ erro: "Erro ao estornar o pagamento da encomenda" });
   }
 };

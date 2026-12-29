@@ -170,6 +170,22 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("bem", "responsavel_guarda", "VARCHAR(200) NULL");
   await adicionar("bem", "unidade_setor", "VARCHAR(100) NULL");
 
+  // Titularidade e posse do bem: distingue bens próprios de bens de terceiros
+  // e regista onde/com quem o bem está (empresa, colaborador ou terceiro).
+  await adicionar("bem", "propriedade", "ENUM('proprio','terceiro','estado') NOT NULL DEFAULT 'proprio'");
+  await adicionar("bem", "proprietario", "VARCHAR(200) NULL");
+  await adicionar("bem", "posse", "ENUM('empresa','colaborador','terceiro') NOT NULL DEFAULT 'empresa'");
+  const bemPropRef = await sequelize.query(
+    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bem' AND COLUMN_NAME = 'propriedade'",
+    { type: sequelize.QueryTypes.SELECT }
+  );
+  if (bemPropRef.length && !bemPropRef[0].COLUMN_TYPE.includes("estado")) {
+    await sequelize.query(
+      "ALTER TABLE `bem` MODIFY `propriedade` ENUM('proprio','terceiro','estado') NOT NULL DEFAULT 'proprio'"
+    );
+    console.log("MIGRAÇÃO: bem.propriedade inclui 'estado'");
+  }
+
   // Estado do bem: acrescenta 'avariado' ao ENUM.
   const bemEstRef = await sequelize.query(
     "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bem' AND COLUMN_NAME = 'estado'",

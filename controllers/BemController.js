@@ -2,6 +2,27 @@ const { Bem } = require("../models");
 const sequelize = require("../config");
 
 const PARAVRAS_IGNORADAS = new Set(["e", "de", "da", "do", "das", "dos", "para"]);
+const PROPRIEDADES_VALIDAS = ["proprio", "terceiro", "estado"];
+const POSSES_VALIDAS = ["empresa", "colaborador", "terceiro"];
+
+// Normaliza a titularidade/posse do bem antes de gravar.
+function validarClassificacao(dados) {
+  if (dados.propriedade !== undefined) {
+    const v = String(dados.propriedade || "").trim().toLowerCase();
+    if (!PROPRIEDADES_VALIDAS.includes(v)) return "Propriedade inválida";
+    dados.propriedade = v;
+  }
+  if (dados.posse !== undefined) {
+    const v = String(dados.posse || "").trim().toLowerCase();
+    if (!POSSES_VALIDAS.includes(v)) return "Posse inválida";
+    dados.posse = v;
+  }
+  if (typeof dados.proprietario === "string") {
+    dados.proprietario = dados.proprietario.trim() || null;
+  }
+  if (dados.propriedade === "proprio") dados.proprietario = null;
+  return null;
+}
 
 // Extrai as iniciais da categoria para o código do bem (KPAT-MEI, KPAT-EI, KPAT-MEA, ...).
 function iniciaisDaCategoria(categoria) {
@@ -72,6 +93,10 @@ exports.criar = async (req, res) => {
     }
     if (typeof dados.unidade_setor === "string") dados.unidade_setor = dados.unidade_setor.trim();
     if (typeof dados.localizacao === "string") dados.localizacao = dados.localizacao.trim();
+    if (!dados.propriedade) dados.propriedade = "proprio";
+    if (!dados.posse) dados.posse = "empresa";
+    const erroClassificacao = validarClassificacao(dados);
+    if (erroClassificacao) return res.status(400).json({ erro: erroClassificacao });
     if (!dados.codigo || !String(dados.codigo).trim()) {
       dados.codigo = await gerarCodigoBem(req.organizacao_id, dados.categoria);
     }
@@ -94,6 +119,8 @@ exports.atualizar = async (req, res) => {
     }
     if (typeof dados.unidade_setor === "string") dados.unidade_setor = dados.unidade_setor.trim();
     if (typeof dados.localizacao === "string") dados.localizacao = dados.localizacao.trim();
+    const erroClassificacao = validarClassificacao(dados);
+    if (erroClassificacao) return res.status(400).json({ erro: erroClassificacao });
     if (Object.prototype.hasOwnProperty.call(dados, "unidade_setor") && !String(dados.unidade_setor || "").trim()) {
       return res.status(400).json({ erro: "Unidade/Setor é obrigatório" });
     }
