@@ -79,6 +79,39 @@ function normalizarCotacoes(cotacoes) {
   return linhas.length ? linhas : null;
 }
 
+// A cotação selecionada define o total efetivo da compra. Reparte esse total
+// pelos itens (proporcional ao valor de cada linha) para manter preço unitário,
+// total dos itens e total da encomenda coerentes.
+function aplicarValoresCotacao(itens, valorTotal) {
+  const totalCotado = parseNum(valorTotal);
+  if (!(totalCotado > 0) || !Array.isArray(itens) || !itens.length) return itens;
+  const totaisLinha = itens.map((i) => parseNum(i.total));
+  const somaTotais = totaisLinha.reduce((s, v) => s + v, 0);
+  const quantidades = itens.map((i) => parseNum(i.quantidade));
+  const somaQuantidades = quantidades.reduce((s, v) => s + v, 0);
+  const pesos = somaTotais > 0
+    ? totaisLinha
+    : somaQuantidades > 0
+      ? quantidades
+      : itens.map(() => 1);
+  const somaPesos = pesos.reduce((s, v) => s + v, 0) || 1;
+  let acumulado = 0;
+  return itens.map((item, idx) => {
+    const ultimo = idx === itens.length - 1;
+    const valorLinha = ultimo
+      ? Math.max(0, totalCotado - acumulado)
+      : Number(((totalCotado * pesos[idx]) / somaPesos).toFixed(2));
+    if (!ultimo) acumulado = Number((acumulado + valorLinha).toFixed(2));
+    const quantidade = parseNum(item.quantidade);
+    const precoUnit = quantidade > 0 ? Number((valorLinha / quantidade).toFixed(2)) : parseNum(item.preco_unit);
+    return {
+      ...item,
+      preco_unit: precoUnit,
+      total: Number((quantidade * precoUnit).toFixed(2)),
+    };
+  });
+}
+
 // Um pagamento de fornecedor gera uma saída na Tesouraria e baixa o saldo da
 // conta indicada. Chamado tanto no pagamento à vista como no crédito.
 async function lancarPagamento({ pedido, req, t, valor, contaId, metodo, dataPagamento, observacoes, referenciaDocumento }) {
@@ -355,7 +388,7 @@ exports.buscarPorId = async (req, res) => {
 exports.criar = async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const {
+    let {
       fornecedor_id, fornecedor_nome, itens, observacoes, solicitado_por, data_pedido,
       forma_pagamento, data_vencimento, metodo_pagamento, conta_bancaria_id,
       compra_direta, cotacao_id, moeda, cambio,
@@ -370,6 +403,13 @@ exports.criar = async (req, res) => {
     const cambioPedido = parseNum(cambio) > 0 ? parseNum(cambio) : 1;
     const compraDireta = !!compra_direta;
     const itensEntrada = Array.isArray(itens) ? itens : [];
+    const cotacoesNormalizadas = normalizarCotacoes(cotacoes);
+    const cotacaoSelecionada = (cotacoesNormalizadas || []).find((c) => c.selecionada) || null;
+    // A cotação escolhida manda no fornecedor da compra.
+    if (cotacaoSelecionada) {
+      if (cotacaoSelecionada.fornecedor) fornecedor_nome = cotacaoSelecionada.fornecedor;
+      if (cotacaoSelecionada.fornecedor_id) fornecedor_id = cotacaoSelecionada.fornecedor_id;
+    }
     const importacao = await fornecedorExigeImportacao({
       organizacao_id: req.organizacao_id,
       fornecedor_id,
@@ -433,6 +473,9 @@ exports.criar = async (req, res) => {
       return res.status(422).json({ erro: "Compras para stock devem usar materiais registados" });
     }
     const numero = await proximoNumero(req.organizacao_id);
+    if (!compraDireta && !importacao && cotacaoSelecionada) {
+      normalizados = aplicarValoresCotacao(normalizados, cotacaoSelecionada.valor_total);
+    }
     const total = Number(normalizados.reduce((s, i) => s + i.total, 0).toFixed(2));
     let cotacaoOrigem = null;
     if (cotacao_id) {
@@ -449,7 +492,6 @@ exports.criar = async (req, res) => {
     // Regra do manual: acima de `cotacoesAcima` (50.000 Kz por omissão) a
     // compra exige o mínimo de cotações formais e uma cotação selecionada.
     // Compra direta e importação não seguem esta regra.
-    const cotacoesNormalizadas = normalizarCotacoes(cotacoes);
     if (!compraDireta && !importacao && cotacoesAcima > 0 && minCotacoes > 0 && total > cotacoesAcima) {
       const preenchidas = (cotacoesNormalizadas || []).length;
       if (preenchidas < minCotacoes) {
