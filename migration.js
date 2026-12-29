@@ -1012,7 +1012,13 @@ async function executarMigracoes(sequelize) {
   console.log("MIGRAÃ‡Ã•ES: concluÃ­das.");
 }
 
-module.exports = { executarMigracoes, adicionarColunasEmFalta };
+module.exports = {
+  executarMigracoes,
+  adicionarColunasEmFalta,
+  aplicarMigracoesMysql,
+  prepararSchemaAntesSync,
+  limparOrfaosFk,
+};
 
 if (require.main === module) {
   const { sequelize } = require("./models");
