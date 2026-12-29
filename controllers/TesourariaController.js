@@ -537,6 +537,52 @@ exports.anular = async (req, res) => {
       data_anulacao: new Date(),
       motivo_anulacao: req.body?.motivo ? String(req.body.motivo).trim() : null,
     });
+
+    // Se o movimento era o pagamento de uma fatura/encomenda, reverter também
+    // o valor pago e o estado da fatura (deixa de aparecer como paga).
+    let faturaAtualizada = null;
+    if (eraConfirmado && movimento.tipo === "entrada") {
+      const faturaId = movimento.fatura_id
+        || ((movimento.referencia_tipo === "fatura" || movimento.referencia_tipo === "recibo")
+          ? movimento.referencia_id
+          : null);
+      if (faturaId) {
+        const fatura = await Faturacao.findOne({
+          where: { id: faturaId, organizacao_id: req.organizacao_id },
+        });
+        if (fatura && fatura.estado !== "cancelada") {
+          const outrasEntradas = await TesourariaMovimento.findAll({
+            where: {
+              organizacao_id: req.organizacao_id,
+              estado: "confirmado",
+              tipo: "entrada",
+              [Op.or]: [
+                { fatura_id: fatura.id },
+                { referencia_tipo: { [Op.in]: ["fatura", "recibo"] }, referencia_id: fatura.id },
+              ],
+            },
+          });
+          const totalRecebido = outrasEntradas.reduce((s, m) => s + (Number(m.valor) || 0), 0);
+          const totalFatura = parseFloat(fatura.total || fatura.valor) || 0;
+          const valorPago = Math.min(totalFatura, Number(totalRecebido.toFixed(2)));
+          const liquidada = totalFatura > 0 && valorPago >= totalFatura - 0.005;
+          const estado = liquidada ? "paga" : valorPago > 0 ? "parcial" : (fatura.estado === "em_analise" ? "em_analise" : "emitida");
+          await fatura.update({
+            valor_pago: valorPago,
+            estado,
+            data_pagamento: valorPago > 0 ? fatura.data_pagamento : null,
+            metodo_pagamento: valorPago > 0 ? fatura.metodo_pagamento : null,
+          });
+          faturaAtualizada = {
+            id: fatura.id,
+            numero: fatura.numero,
+            valor_pago: valorPago,
+            estado,
+          };
+        }
+      }
+    }
+
     auditoria.registrar({
       req,
       acao: "tesouraria.anular",
@@ -546,9 +592,14 @@ exports.anular = async (req, res) => {
         tipo: movimento.tipo,
         valor: Number(movimento.valor),
         motivo: req.body?.motivo ? String(req.body.motivo).trim() : null,
+        fatura: faturaAtualizada,
       },
     });
-    return res.json({ mensagem: "Movimento anulado com sucesso", movimento: movimento.id });
+    return res.json({
+      mensagem: "Movimento anulado com sucesso",
+      movimento: movimento.id,
+      fatura: faturaAtualizada,
+    });
   } catch (e) {
     console.error("Erro ao anular movimento:", e);
     return res.status(500).json({ erro: "Erro ao anular movimento" });
