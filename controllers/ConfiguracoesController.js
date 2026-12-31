@@ -3,6 +3,8 @@ const auditoria = require("../services/auditoria");
 const { obterConfigAGT, agtPronto, configSoftwareAGT } = require("../services/agtConfig");
 const { cifrar } = require("../services/agtSegredos");
 const { sanitizarHtml } = require("../services/htmlSeguro");
+const { estadoConfigSghr, guardarConfigSghr } = require("../services/sghrConfig");
+const sghrColaboradores = require("../services/sghrColaboradores");
 
 exports.buscarOrganizacao = async (req, res) => {
   try {
@@ -258,6 +260,41 @@ exports.guardarAgt = async (req, res) => {
   } catch (e) {
     console.error("Erro ao guardar configuração AGT:", e);
     return res.status(500).json({ erro: "Erro ao guardar configuração AGT" });
+  }
+};
+
+// Configuração da integração SGHR (Recursos Humanos) da própria empresa.
+// A chave da API fica cifrada na BD e nunca é devolvida ao frontend.
+exports.buscarSghr = async (req, res) => {
+  try {
+    const estado = await estadoConfigSghr(req.organizacao_id);
+    const integracao = await sghrColaboradores.estadoIntegracao(req.organizacao_id);
+    return res.json({ ...estado, integracao });
+  } catch (e) {
+    console.error("Erro ao ler configuração SGHR:", e);
+    return res.status(500).json({ erro: "Erro ao ler configuração do SGHR" });
+  }
+};
+
+exports.guardarSghr = async (req, res) => {
+  try {
+    const estado = await guardarConfigSghr(req.organizacao_id, req.body || {});
+    auditoria.registrar({
+      req,
+      acao: "configuracao.sghr",
+      alvoTipo: "organizacao",
+      alvoId: req.organizacao_id,
+      detalhe: {
+        chave_definida: estado.api_key_definida,
+        base_url: estado.base_url,
+      },
+    });
+    const integracao = await sghrColaboradores.estadoIntegracao(req.organizacao_id);
+    return res.json({ mensagem: "Configuração do SGHR guardada", ...estado, integracao });
+  } catch (e) {
+    if (e && e.status) return res.status(e.status).json({ erro: e.message });
+    console.error("Erro ao guardar configuração SGHR:", e);
+    return res.status(500).json({ erro: "Erro ao guardar configuração do SGHR" });
   }
 };
 

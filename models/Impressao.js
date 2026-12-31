@@ -7,6 +7,7 @@ const Impressao = sequelize.define("impressao", {
   ordem_producao_id: { type: DataTypes.INTEGER },
   maquina: { type: DataTypes.STRING(100) },
   operador: { type: DataTypes.STRING(100) },
+  operador_sghr_id: { type: DataTypes.STRING(36) },
   data_inicio: { type: DataTypes.STRING(20) },
   data_fim: { type: DataTypes.STRING(20) },
   tempo_estimado: { type: DataTypes.STRING(20) },

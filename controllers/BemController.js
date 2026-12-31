@@ -1,5 +1,25 @@
 const { Bem } = require("../models");
 const sequelize = require("../config");
+const sghr = require("../services/sghrColaboradores");
+
+// Se o corpo traz `responsavel_sghr_id`, resolve o colaborador no SGHR e
+// preenche `responsavel_guarda` com o nome oficial. Devolve mensagem de erro
+// quando o id não existe na integração.
+async function aplicarResponsavelSghr(organizacao_id, dados) {
+  if (!Object.prototype.hasOwnProperty.call(dados, "responsavel_sghr_id")) return null;
+  const bruto = dados.responsavel_sghr_id;
+  if (bruto === null || bruto === undefined || String(bruto).trim() === "") {
+    dados.responsavel_sghr_id = null;
+    return null;
+  }
+  const row = await sghr.obterParaVinculo(organizacao_id, String(bruto).trim());
+  if (!row) {
+    return "Colaborador selecionado do RH não foi encontrado na integração SGHR.";
+  }
+  dados.responsavel_sghr_id = row.sghr_id;
+  dados.responsavel_guarda = String(row.nome_completo || "").slice(0, 200);
+  return null;
+}
 
 const PARAVRAS_IGNORADAS = new Set(["e", "de", "da", "do", "das", "dos", "para"]);
 const PROPRIEDADES_VALIDAS = ["proprio", "terceiro", "estado"];
@@ -97,6 +117,8 @@ exports.criar = async (req, res) => {
     if (!dados.posse) dados.posse = "empresa";
     const erroClassificacao = validarClassificacao(dados);
     if (erroClassificacao) return res.status(400).json({ erro: erroClassificacao });
+    const erroSghr = await aplicarResponsavelSghr(req.organizacao_id, dados);
+    if (erroSghr) return res.status(422).json({ erro: erroSghr });
     if (!dados.codigo || !String(dados.codigo).trim()) {
       dados.codigo = await gerarCodigoBem(req.organizacao_id, dados.categoria);
     }
@@ -127,6 +149,19 @@ exports.atualizar = async (req, res) => {
     if (Object.prototype.hasOwnProperty.call(dados, "nome") && !String(dados.nome || "").trim()) {
       return res.status(400).json({ erro: "Descrição do bem é obrigatória" });
     }
+    // Se o nome do responsável foi alterado manualmente (sem indicar id do
+    // RH), o vínculo anterior deixa de ser válido.
+    if (
+      Object.prototype.hasOwnProperty.call(dados, "responsavel_guarda") &&
+      !Object.prototype.hasOwnProperty.call(dados, "responsavel_sghr_id")
+    ) {
+      const novoNome = String(dados.responsavel_guarda || "").trim().slice(0, 200);
+      if (novoNome !== String(bem.responsavel_guarda || "").trim()) {
+        dados.responsavel_sghr_id = null;
+      }
+    }
+    const erroSghr = await aplicarResponsavelSghr(req.organizacao_id, dados);
+    if (erroSghr) return res.status(422).json({ erro: erroSghr });
     await bem.update(dados);
     return res.json(bem);
   } catch (e) {

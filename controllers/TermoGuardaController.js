@@ -1,4 +1,5 @@
 const { TermoGuarda, Bem } = require("../models");
+const sghr = require("../services/sghrColaboradores");
 
 const ESTADOS_ENTREGA = ["novo", "bom", "com_marcas"];
 const ESTADOS_DEVOLUCAO = ["conforme", "com_avaria", "com_falta_acessorio"];
@@ -22,6 +23,7 @@ function serializar(t) {
     bem_nome: bem?.nome || null,
     bem_numero_serie: bem?.numero_serie || null,
     bem_localizacao: bem?.localizacao || null,
+    colaborador_sghr_id: t.colaborador_sghr_id || null,
     colaborador_nome: t.colaborador_nome,
     colaborador_numero: t.colaborador_numero || "",
     colaborador_cargo: t.colaborador_cargo || "",
@@ -91,9 +93,39 @@ exports.criar = async (req, res) => {
   try {
     const { bem_id, colaborador_nome, estado_entrega } = req.body || {};
     if (!bem_id) return res.status(422).json({ erro: "Selecione o bem a entregar" });
-    if (!texto(colaborador_nome, 200)) {
+
+    // Se o colaborador foi escolhido no cadastro do SGHR (RH), o vínculo é
+    // feito pelo id estável e os dados oficiais prevalecem sobre texto livre.
+    let colaborador = {
+      sghr_id: null,
+      nome: texto(colaborador_nome, 200),
+      numero: texto(req.body.colaborador_numero, 50),
+      cargo: texto(req.body.colaborador_cargo, 100),
+      departamento: texto(req.body.colaborador_departamento, 100),
+    };
+    const sghrId = texto(req.body.colaborador_sghr_id, 36);
+    if (sghrId) {
+      const row = await sghr.obterParaVinculo(req.organizacao_id, sghrId);
+      if (!row) {
+        return res.status(422).json({
+          erro: "Colaborador selecionado do RH não foi encontrado na integração SGHR. Sincronize novamente ou escreva o nome manualmente.",
+        });
+      }
+      const campos = sghr.camposParaVinculo(row);
+      colaborador = {
+        sghr_id: campos.sghr_id,
+        nome: campos.nome_completo ? campos.nome_completo.slice(0, 200) : null,
+        numero: campos.numero_colaborador ? campos.numero_colaborador.slice(0, 50) : null,
+        cargo: (campos.funcao || campos.cargo_nome) ? String(campos.funcao || campos.cargo_nome).slice(0, 100) : null,
+        departamento: (campos.departamento_nome || campos.unidade_nome)
+          ? String(campos.departamento_nome || campos.unidade_nome).slice(0, 100)
+          : null,
+      };
+    }
+    if (!colaborador.nome) {
       return res.status(422).json({ erro: "Informe o nome do colaborador responsável" });
     }
+
     const bem = await Bem.findOne({
       where: { id: bem_id, organizacao_id: req.organizacao_id },
     });
@@ -113,10 +145,11 @@ exports.criar = async (req, res) => {
       organizacao_id: req.organizacao_id,
       numero,
       bem_id: bem.id,
-      colaborador_nome: texto(colaborador_nome, 200),
-      colaborador_numero: texto(req.body.colaborador_numero, 50),
-      colaborador_cargo: texto(req.body.colaborador_cargo, 100),
-      colaborador_departamento: texto(req.body.colaborador_departamento, 100),
+      colaborador_sghr_id: colaborador.sghr_id,
+      colaborador_nome: colaborador.nome,
+      colaborador_numero: colaborador.numero,
+      colaborador_cargo: colaborador.cargo,
+      colaborador_departamento: colaborador.departamento,
       acessorios: texto(req.body.acessorios, 2000),
       valor_referencia: Number(req.body.valor_referencia) || 0,
       estado_entrega: ESTADOS_ENTREGA.includes(estado_entrega) ? estado_entrega : "bom",
@@ -128,7 +161,10 @@ exports.criar = async (req, res) => {
     });
 
     // O responsável de guarda do bem passa a ser o signatário do termo.
-    await bem.update({ responsavel_guarda: termo.colaborador_nome });
+    await bem.update({
+      responsavel_guarda: termo.colaborador_nome,
+      responsavel_sghr_id: termo.colaborador_sghr_id || null,
+    });
 
     const completo = await TermoGuarda.findByPk(termo.id, {
       include: [{ model: Bem, as: "bem", required: false }],
@@ -165,7 +201,7 @@ exports.devolver = async (req, res) => {
     const bem = await Bem.findOne({
       where: { id: termo.bem_id, organizacao_id: req.organizacao_id },
     });
-    if (bem) await bem.update({ responsavel_guarda: null });
+    if (bem) await bem.update({ responsavel_guarda: null, responsavel_sghr_id: null });
 
     const completo = await TermoGuarda.findByPk(termo.id, {
       include: [{ model: Bem, as: "bem", required: false }],

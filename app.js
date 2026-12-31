@@ -179,6 +179,7 @@ app.use("/api/cotacoes", require("./routers/cotacoes"));
     app.use("/api/dividas", require("./routers/dividas"));
     app.use("/api/bens", require("./routers/bens"));
     app.use("/api/termos-guarda", require("./routers/termos-guarda"));
+    app.use("/api/integracoes", require("./routers/integracoes"));
     app.use("/api/sinc", require("./routers/sincronizacao"));
     app.use("/api/suporte", require("./routers/suporte"));
     // O Render expõe o commit de cada deploy no ambiente: assim o /api/health

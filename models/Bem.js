@@ -24,6 +24,8 @@ const Bem = sequelize.define("bem", {
   garantia_ate: { type: DataTypes.DATEONLY },
   // Colaborador que responde pela guarda do bem (termo PAT-TER-001).
   responsavel_guarda: { type: DataTypes.STRING(200) },
+  // Id do colaborador no SGHR (Recursos Humanos), quando escolhido no cadastro.
+  responsavel_sghr_id: { type: DataTypes.STRING(36) },
   estado: {
     type: DataTypes.ENUM("ativo", "manutencao", "abate", "avariado"),
     defaultValue: "ativo",

@@ -2,6 +2,7 @@ const { sequelize, OrdemProducao, PreImpressao, Impressao, Acabamento, Qualidade
 const estoqueService = require("../services/estoque");
 const notificacoesService = require("../services/notificacoes");
 const requisicoesMaterialService = require("../services/requisicoesMaterial");
+const sghr = require("../services/sghrColaboradores");
 
 const ESTADOS_ORDEM = ["aguardando", "em_producao", "finalizado", "entregue"];
 
@@ -497,23 +498,43 @@ exports.libertarParaMaquina = async (req, res) => {
       return res.status(422).json({ erro: "Selecione a máquina para a produção" });
     }
     const dataInicio = b.data_inicio || new Date().toISOString();
+    let operadorNome = String(b.operador || "");
+    let operadorSghrId = null;
+    const idOperadorSghr = String(b.operador_sghr_id || "").trim();
+    if (idOperadorSghr) {
+      const row = await sghr.obterParaVinculo(req.organizacao_id, idOperadorSghr);
+      if (!row) {
+        await t.rollback();
+        return res.status(422).json({
+          erro: "Operador selecionado do RH não foi encontrado na integração SGHR.",
+        });
+      }
+      operadorNome = String(row.nome_completo || "").slice(0, 100);
+      operadorSghrId = row.sghr_id;
+    }
     const [imp, criado] = await Impressao.findOrCreate({
       where: { ordem_producao_id: ordem.id, organizacao_id: req.organizacao_id },
       defaults: {
         organizacao_id: req.organizacao_id,
         ordem_producao_id: ordem.id,
         maquina: maquinaNome,
-        operador: String(b.operador || ""),
+        operador: operadorNome,
+        operador_sghr_id: operadorSghrId,
         data_inicio: dataInicio,
         usuario_id: req.usuario.id,
       },
       transaction: t,
     });
     if (!criado) {
-      await imp.update(
-        { maquina: maquinaNome, operador: String(b.operador || imp.operador || ""), data_inicio: dataInicio || imp.data_inicio },
-        { transaction: t }
-      );
+      const dadosImp = {
+        maquina: maquinaNome,
+        operador: operadorNome || String(imp.operador || ""),
+        data_inicio: dataInicio || imp.data_inicio,
+      };
+      if (b.operador_sghr_id !== undefined || b.operador !== undefined) {
+        dadosImp.operador_sghr_id = operadorSghrId;
+      }
+      await imp.update(dadosImp, { transaction: t });
     }
     await ordem.update({ estado: "em_producao", impressao_ok: true }, { transaction: t });
     await t.commit();
@@ -738,6 +759,23 @@ exports.salvarPreImpressao = async (req, res) => {
         else dados[campo] = paraBooleano(req.body[chave]);
       }
     });
+    if (req.body.responsavel_sghr_id !== undefined) {
+      const idSghr = String(req.body.responsavel_sghr_id || "").trim();
+      if (idSghr) {
+        const row = await sghr.obterParaVinculo(req.organizacao_id, idSghr);
+        if (!row) {
+          return res.status(422).json({
+            erro: "Responsável selecionado do RH não foi encontrado na integração SGHR.",
+          });
+        }
+        dados.responsavel = String(row.nome_completo || "").slice(0, 100);
+        dados.responsavel_sghr_id = row.sghr_id;
+      } else {
+        dados.responsavel_sghr_id = null;
+      }
+    } else if (req.body.responsavel !== undefined) {
+      dados.responsavel_sghr_id = null;
+    }
     if (Object.keys(dados).length) await pre.update(dados);
     const campos = ["arquivo", "tamanho", "cmyk", "fontes", "imagens", "revisao", "aprovacao"];
     const total = campos.length;
@@ -762,6 +800,7 @@ exports.salvarPreImpressao = async (req, res) => {
       await registarProcesso(ordem_producao_id, req.organizacao_id, "pre_impressao", {
         resultado: pre.resultado,
         responsavel: pre.responsavel || null,
+        responsavel_sghr_id: pre.responsavel_sghr_id || null,
         observacoes: pre.observacoes || null,
       });
     }
@@ -789,17 +828,32 @@ exports.salvarImpressao = async (req, res) => {
     // Registo multi-máquina: cada entrada é uma máquina com o seu colaborador
     // e o seu tempo de trabalho. Substitui o plano anterior da OP.
     if (Array.isArray(req.body.registos)) {
+      const idsSghr = req.body.registos
+        .map((r) => (r && (r.operador_sghr_id || r.operadorSghrId)) || "")
+        .map((v) => String(v).trim())
+        .filter(Boolean);
+      const mapaOperadores = await sghr.obterVariosParaVinculo(req.organizacao_id, idsSghr);
+      for (const id of idsSghr) {
+        if (!mapaOperadores.has(id)) {
+          return res.status(422).json({
+            erro: "Operador selecionado do RH não foi encontrado na integração SGHR. Sincronize novamente ou escreva o nome manualmente.",
+          });
+        }
+      }
       const registos = req.body.registos
         .filter((r) => r && String(r.maquina || "").trim())
         .map((r) => {
           const produzida = parseInt(r.quantidadeProduzida ?? r.quantidade_produzida, 10) || 0;
           const rejeitada = parseInt(r.quantidadeRejeitada ?? r.quantidade_rejeitada, 10) || 0;
           const total = produzida + rejeitada;
+          const idSghr = String(r.operador_sghr_id || r.operadorSghrId || "").trim();
+          const colabSghr = idSghr ? mapaOperadores.get(idSghr) : null;
           return {
             organizacao_id: req.organizacao_id,
             ordem_producao_id: opId,
             maquina: String(r.maquina || "").trim(),
-            operador: String(r.operador || "").trim(),
+            operador: colabSghr ? String(colabSghr.nome_completo || "").slice(0, 100) : String(r.operador || "").trim(),
+            operador_sghr_id: colabSghr ? colabSghr.sghr_id : null,
             data_inicio: String(r.horaInicio || r.data_inicio || "").trim() || null,
             data_fim: String(r.horaFim || r.data_fim || "").trim() || null,
             tempo_estimado: String(r.tempoEstimado || r.tempo_estimado || "").trim() || null,
@@ -826,6 +880,7 @@ exports.salvarImpressao = async (req, res) => {
         await registarProcesso(opId, req.organizacao_id, "impressao", {
           maquina: imp.maquina || null,
           operador: imp.operador || null,
+          operador_sghr_id: imp.operador_sghr_id || null,
           data_inicio: imp.data_inicio || null,
           data_fim: imp.data_fim || null,
           tempo_estimado: imp.tempo_estimado || null,
@@ -846,6 +901,24 @@ exports.salvarImpressao = async (req, res) => {
         dados[campo] = v;
       }
     });
+    const idOperadorLegado = req.body.operador_sghr_id ?? req.body.operadorSghrId;
+    if (idOperadorLegado !== undefined) {
+      const idLimpo = String(idOperadorLegado || "").trim();
+      if (idLimpo) {
+        const row = await sghr.obterParaVinculo(req.organizacao_id, idLimpo);
+        if (!row) {
+          return res.status(422).json({
+            erro: "Operador selecionado do RH não foi encontrado na integração SGHR.",
+          });
+        }
+        dados.operador = String(row.nome_completo || "").slice(0, 100);
+        dados.operador_sghr_id = row.sghr_id;
+      } else {
+        dados.operador_sghr_id = null;
+      }
+    } else if (req.body.operador !== undefined) {
+      dados.operador_sghr_id = null;
+    }
     if (dados.quantidade_produzida !== undefined) dados.quantidade_produzida = parseInt(dados.quantidade_produzida, 10) || 0;
     if (dados.quantidade_rejeitada !== undefined) dados.quantidade_rejeitada = parseInt(dados.quantidade_rejeitada, 10) || 0;
     const produzida = dados.quantidade_produzida !== undefined ? dados.quantidade_produzida : 0;
@@ -866,6 +939,7 @@ exports.salvarImpressao = async (req, res) => {
     await registarProcesso(ordem_producao_id, req.organizacao_id, "impressao", {
       maquina: imp.maquina || null,
       operador: imp.operador || null,
+      operador_sghr_id: imp.operador_sghr_id || null,
       data_inicio: imp.data_inicio || null,
       data_fim: imp.data_fim || null,
       tempo_estimado: imp.tempo_estimado || null,
@@ -889,6 +963,30 @@ exports.salvarAcabamento = async (req, res) => {
       return res.status(404).json({ erro: "Ordem de produção não encontrada" });
     }
     const body = req.body || {};
+    const idsSghr = [
+      ...(Array.isArray(body.maquinas)
+        ? body.maquinas.map((m) => (m && (m.operador_sghr_id || m.operadorSghrId)) || "")
+        : []),
+      body.operador_sghr_id || body.operadorSghrId || "",
+    ]
+      .map((v) => String(v).trim())
+      .filter(Boolean);
+    const mapaOperadores = await sghr.obterVariosParaVinculo(req.organizacao_id, idsSghr);
+    for (const id of idsSghr) {
+      if (!mapaOperadores.has(id)) {
+        return res.status(422).json({
+          erro: "Operador selecionado do RH não foi encontrado na integração SGHR. Sincronize novamente ou escreva o nome manualmente.",
+        });
+      }
+    }
+    const operadorDe = (m) => {
+      const id = String((m && (m.operador_sghr_id || m.operadorSghrId)) || "").trim();
+      const colab = id ? mapaOperadores.get(id) : null;
+      return {
+        operador: colab ? String(colab.nome_completo || "").slice(0, 100) : String(m?.operador || "").trim() || null,
+        operador_sghr_id: colab ? colab.sghr_id : null,
+      };
+    };
     // Várias máquinas por OP: cada uma com o seu colaborador e tempo de
     // trabalho. Sem `maquinas`, mantém-se o caminho antigo (body.maquina).
     const maquinas = Array.isArray(body.maquinas)
@@ -896,15 +994,21 @@ exports.salvarAcabamento = async (req, res) => {
           .filter((m) => m && String(m.maquina || "").trim())
           .map((m) => ({
             maquina: String(m.maquina || "").trim(),
-            operador: String(m.operador || "").trim() || null,
+            ...operadorDe(m),
             tempo_estimado: String(m.tempoEstimado || m.tempo_estimado || "").trim() || null,
             erros: m.erros != null ? Number(m.erros) || 0 : null,
             perdas: m.perdas != null ? Number(m.perdas) || 0 : null,
           }))
       : [];
+    const metaOperador = operadorDe({
+      operador: body.operador,
+      operador_sghr_id: body.operador_sghr_id,
+      operadorSghrId: body.operadorSghrId,
+    });
     const meta = {
       maquina: body.maquina || null,
-      operador: body.operador || null,
+      operador: metaOperador.operador,
+      operador_sghr_id: metaOperador.operador_sghr_id,
       tempo_estimado: body.tempoEstimado || body.tempo_estimado || null,
       erros: body.erros != null ? Number(body.erros) || 0 : null,
       perdas: body.perdas != null ? Number(body.perdas) || 0 : null,
@@ -915,7 +1019,7 @@ exports.salvarAcabamento = async (req, res) => {
       servicos = body.servicos;
     } else if (body && typeof body === "object") {
       servicos = Object.entries(body)
-        .filter(([k]) => k !== "entrega" && k !== "responsavel" && k !== "observacoes" && k !== "maquina" && k !== "operador" && k !== "tempoEstimado" && k !== "tempo_estimado" && k !== "erros" && k !== "perdas" && k !== "maquinas")
+        .filter(([k]) => k !== "entrega" && k !== "responsavel" && k !== "observacoes" && k !== "maquina" && k !== "operador" && k !== "operador_sghr_id" && k !== "operadorSghrId" && k !== "tempoEstimado" && k !== "tempo_estimado" && k !== "erros" && k !== "perdas" && k !== "maquinas")
         .map(([servico, estado]) => ({ servico, estado: estado || "pendente" }));
     }
     if (servicos && servicos.length) {
@@ -932,7 +1036,14 @@ exports.salvarAcabamento = async (req, res) => {
       // opcional no acabamento) — o estado de cada serviço continua válido.
       const alvos = maquinas.length
         ? maquinas
-        : [{ maquina: meta.maquina, operador: meta.operador, tempo_estimado: meta.tempo_estimado, erros: meta.erros, perdas: meta.perdas }];
+        : [{
+            maquina: meta.maquina,
+            operador: meta.operador,
+            operador_sghr_id: meta.operador_sghr_id,
+            tempo_estimado: meta.tempo_estimado,
+            erros: meta.erros,
+            perdas: meta.perdas,
+          }];
       const items = [];
       for (const s of servicos) {
         for (const m of alvos) {
@@ -943,6 +1054,7 @@ exports.salvarAcabamento = async (req, res) => {
             estado: s.estado || "pendente",
             maquina: m.maquina || null,
             operador: m.operador || null,
+            operador_sghr_id: m.operador_sghr_id || null,
             tempo_estimado: m.tempo_estimado || null,
             erros: m.erros != null ? m.erros : null,
             perdas: m.perdas != null ? m.perdas : null,
@@ -963,6 +1075,7 @@ exports.salvarAcabamento = async (req, res) => {
         await registarProcesso(ordem_producao_id, req.organizacao_id, "acabamento", {
           maquina: m.maquina || null,
           operador: m.operador || null,
+          operador_sghr_id: m.operador_sghr_id || null,
           tempo_estimado: m.tempo_estimado || null,
           erros: m.erros,
           perdas: m.perdas,

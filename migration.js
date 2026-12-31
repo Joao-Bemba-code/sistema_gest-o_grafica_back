@@ -170,6 +170,14 @@ async function aplicarMigracoesMysql(sequelize) {
   await adicionar("bem", "responsavel_guarda", "VARCHAR(200) NULL");
   await adicionar("bem", "unidade_setor", "VARCHAR(100) NULL");
 
+  // Ligação ao SGHR (Recursos Humanos): id estável do colaborador nos
+  // registos que referenciam uma pessoa (guarda de bens, produção).
+  await adicionar("termo_guarda", "colaborador_sghr_id", "VARCHAR(36) NULL");
+  await adicionar("bem", "responsavel_sghr_id", "VARCHAR(36) NULL");
+  await adicionar("impressao", "operador_sghr_id", "VARCHAR(36) NULL");
+  await adicionar("acabamento", "operador_sghr_id", "VARCHAR(36) NULL");
+  await adicionar("pre_impressao", "responsavel_sghr_id", "VARCHAR(36) NULL");
+
   // Titularidade e posse do bem: distingue bens próprios de bens de terceiros
   // e regista onde/com quem o bem está (empresa, colaborador ou terceiro).
   await adicionar("bem", "propriedade", "ENUM('proprio','terceiro','estado') NOT NULL DEFAULT 'proprio'");

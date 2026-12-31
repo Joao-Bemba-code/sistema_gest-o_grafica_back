@@ -14,6 +14,7 @@ const PreImpressao = sequelize.define("pre_impressao", {
   revisao: { type: DataTypes.BOOLEAN, defaultValue: false },
   aprovacao: { type: DataTypes.BOOLEAN, defaultValue: false },
   responsavel: { type: DataTypes.STRING(100) },
+  responsavel_sghr_id: { type: DataTypes.STRING(36) },
   resultado: { type: DataTypes.ENUM("aprovado", "reprovado", "pendente"), defaultValue: "pendente" },
   observacoes: { type: DataTypes.TEXT },
   usuario_id: { type: DataTypes.INTEGER },

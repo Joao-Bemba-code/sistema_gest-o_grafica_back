@@ -45,6 +45,8 @@ const SerieAGT = require("./SerieAGT");
 const AgtConfiguracao = require("./AgtConfiguracao");
 const Bem = require("./Bem");
 const TermoGuarda = require("./TermoGuarda");
+const ColaboradorSghr = require("./ColaboradorSghr");
+const SghrConfiguracao = require("./SghrConfiguracao");
 const SuporteUsuario = require("./SuporteUsuario");
 const SuporteAuditoria = require("./SuporteAuditoria");
 const Auditoria = require("./Auditoria");
@@ -227,6 +229,9 @@ SerieAGT.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
 Organizacao.hasOne(AgtConfiguracao, { foreignKey: "organizacao_id" });
 AgtConfiguracao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
+
+Organizacao.hasOne(SghrConfiguracao, { foreignKey: "organizacao_id" });
+SghrConfiguracao.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
 
 Organizacao.hasMany(Bem, { foreignKey: "organizacao_id" });
 Bem.belongsTo(Organizacao, { foreignKey: "organizacao_id" });
@@ -432,6 +437,8 @@ module.exports = {
   AgtConfiguracao,
   Bem,
   TermoGuarda,
+  ColaboradorSghr,
+  SghrConfiguracao,
   SuporteUsuario,
   SuporteAuditoria,
   Auditoria,

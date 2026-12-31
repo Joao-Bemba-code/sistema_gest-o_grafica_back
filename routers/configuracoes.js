@@ -46,6 +46,10 @@ router.put("/seguranca", requirePermissao("configuracao", "editar"), Controller.
 router.get("/agt", requirePermissao("configuracao", "ver"), Controller.buscarAgt);
 router.put("/agt", requirePermissao("configuracao", "editar"), Controller.guardarAgt);
 
+// Integração SGHR (Recursos Humanos) da própria empresa. A chave nunca sai da BD.
+router.get("/sghr", requirePermissao("configuracao", "ver"), Controller.buscarSghr);
+router.put("/sghr", requirePermissao("configuracao", "editar"), Controller.guardarSghr);
+
 router.post("/logo", requirePermissao("configuracao", "editar"), (req, res) => {
   upload.single("logo")(req, res, (err) => {
     if (err) {

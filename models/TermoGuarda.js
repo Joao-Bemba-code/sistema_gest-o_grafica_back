@@ -9,6 +9,9 @@ const TermoGuarda = sequelize.define("termo_guarda", {
   organizacao_id: { type: DataTypes.INTEGER, allowNull: false },
   numero: { type: DataTypes.STRING(30), allowNull: false },
   bem_id: { type: DataTypes.INTEGER, allowNull: false },
+  // Id do colaborador no SGHR (Recursos Humanos). Quando presente, os campos
+  // abaixo são preenchidos a partir do cadastro oficial do RH.
+  colaborador_sghr_id: { type: DataTypes.STRING(36) },
   colaborador_nome: { type: DataTypes.STRING(200), allowNull: false },
   colaborador_numero: { type: DataTypes.STRING(50) },
   colaborador_cargo: { type: DataTypes.STRING(100) },
