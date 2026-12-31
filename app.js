@@ -173,6 +173,7 @@ app.use("/api/cotacoes", require("./routers/cotacoes"));
     app.use("/api/notificacoes", require("./routers/notificacoes"));
     app.use("/api/contas-bancarias", require("./routers/contasBancarias"));
     app.use("/api/tesouraria", require("./routers/tesouraria"));
+    app.use("/api/comissoes", require("./routers/comissoes"));
     app.use("/api/caixa", require("./routers/caixa"));
     app.use("/api/rateios", require("./routers/rateios"));
     app.use("/api/dividas", require("./routers/dividas"));

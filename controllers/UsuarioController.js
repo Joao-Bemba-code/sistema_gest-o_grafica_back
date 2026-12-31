@@ -1,6 +1,6 @@
 const bcrypt = require("bcryptjs");
 const { Usuario, LoginLog } = require("../models");
-const { PERFIS } = require("../services/permissoes");
+const { PERFIS, permissoesDoUsuario } = require("../services/permissoes");
 const { garantirVagaUtilizador } = require("../services/subscricoes");
 const auditoria = require("../services/auditoria");
 
@@ -157,6 +157,37 @@ exports.listarAcessos = async (req, res) => {
   } catch (e) {
     console.error("Erro ao listar acessos:", e);
     return res.status(500).json({ erro: "Erro ao listar acessos" });
+  }
+};
+
+// Utilizadores ativos com acesso ao módulo Comercial (para o fecho de comissões).
+exports.listarComerciais = async (req, res) => {
+  try {
+    const usuarios = await Usuario.findAll({
+      where: { organizacao_id: req.organizacao_id, ativo: true },
+      attributes: ["id", "nome", "perfil", "funcao", "permissoes"],
+      order: [["nome", "ASC"]],
+    });
+    // Só entra quem tem acesso ao módulo Comercial ou perfil de Gestão/Administração.
+    // A função escrita no utilizador não dá acesso por si só.
+    const comerciais = usuarios
+      .filter((u) => {
+        const p = permissoesDoUsuario(u);
+        const m = p && p.comercial;
+        const acessoComercial = !!(m && (m.ver || m.criar || m.editar || m.aprovar));
+        const perfilGestao = ["gestao", "admin"].includes(u.perfil);
+        return acessoComercial || perfilGestao;
+      })
+      .map((u) => ({
+        id: u.id,
+        nome: u.nome,
+        perfil: u.perfil,
+        funcao: u.funcao,
+      }));
+    return res.json(comerciais);
+  } catch (e) {
+    console.error("Erro ao listar comerciais:", e);
+    return res.status(500).json({ erro: "Erro ao listar comerciais" });
   }
 };
 

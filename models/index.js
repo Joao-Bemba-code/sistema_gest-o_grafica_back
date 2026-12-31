@@ -55,6 +55,7 @@ const PropostaEvento = require("./PropostaEvento");
 const PropostaDocumento = require("./PropostaDocumento");
 const ClienteDocumento = require("./ClienteDocumento");
 const FechoDiario = require("./FechoDiario");
+const FechoComissao = require("./FechoComissao");
 const MetaUnidade = require("./MetaUnidade");
 const AprovacaoGestao = require("./AprovacaoGestao");
 const TravaSistemica = require("./TravaSistemica");
@@ -441,6 +442,7 @@ module.exports = {
   PropostaDocumento,
   ClienteDocumento,
   FechoDiario,
+  FechoComissao,
   MetaUnidade,
   AprovacaoGestao,
   TravaSistemica,
